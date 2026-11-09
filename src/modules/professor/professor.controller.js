@@ -20,6 +20,10 @@ export async function modules(req, res) {
   send(res, await service.teachingModules(req.user.id));
 }
 
+export async function moduleDetail(req, res) {
+  send(res, await service.moduleDetail(req.user.id, req.valid.params.moduleId));
+}
+
 export async function setModuleStatus(req, res) {
   send(res, await service.setModuleStatus(req.user, req.valid.params.moduleId, req.valid.body.status));
 }

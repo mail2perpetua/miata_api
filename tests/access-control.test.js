@@ -134,15 +134,31 @@ describe('agent referral isolation', () => {
 });
 
 describe('admin account management', () => {
-  it('creates accounts that must change their temporary password at first login', async () => {
+  it('creates accounts that sign straight in with their temporary password, with no forced change', async () => {
     const res = await api()
       .post('/api/admin/professors')
       .set(admin.auth)
       .send({ fullName: 'Dr Temp', email: 'temp.prof@test.local', temporaryPassword: 'Temporary123' });
     assert.equal(res.status, 201);
-    const loginRes = await api().post('/api/auth/login').send({ email: 'temp.prof@test.local', password: 'Temporary123' });
-    assert.equal(loginRes.body.data.passwordResetRequired, true);
-    assert.equal(loginRes.body.data.reason, 'account_created');
+    const loginRes = await api().post('/api/auth/login').send({ email: 'temp.prof@test.local', password: 'Temporary123', role: 'professor' });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.body.data.passwordResetRequired, undefined);
+    assert.ok(loginRes.body.data.accessToken, 'a session starts at first sign-in');
+    const dashboard = await api().get('/api/professor/modules').set({ Authorization: `Bearer ${loginRes.body.data.accessToken}` });
+    assert.equal(dashboard.status, 200);
+  });
+
+  it('lets an account sign straight in after an admin sets a temporary password', async () => {
+    const other = await createUser('student');
+    const res = await api()
+      .post(`/api/admin/students/${other.id}/temporary-password`)
+      .set(admin.auth)
+      .send({ temporaryPassword: 'Handover123' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const loginRes = await api().post('/api/auth/login').send({ email: other.email, password: 'Handover123', role: 'student' });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.body.data.passwordResetRequired, undefined);
+    assert.ok(loginRes.body.data.accessToken);
   });
 
   it('does not allow creating admins through the API', async () => {

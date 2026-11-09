@@ -2,6 +2,7 @@ import { pool } from '../../../config/db.js';
 import { availabilityColumn } from '../../../repositories/batches.repository.js';
 import { TEACHING_STATUS_COLUMNS, TEACHING_STATUS_JOIN } from '../../../repositories/moduleStatus.repository.js';
 import { professorCoursePredicate, studentCoursePredicate, studentModulePredicate } from '../../../repositories/scope.js';
+import { MODULE_NUMBER } from '../../../repositories/sessions.repository.js';
 import { limitOffset, orderBy, paged, SqlBuilder } from '../../../utils/sql.js';
 
 const COURSE_COUNTS = `
@@ -177,8 +178,6 @@ export async function fillCourseSchedule(id, data, db) {
   return rows[0] || null;
 }
 
-// A module's number is its place in the course (positions may have gaps after deletions).
-const MODULE_NUMBER = `(SELECT count(*) FROM modules mn WHERE mn.course_id = m.course_id AND (mn.position, mn.id) <= (m.position, m.id))`;
 
 /** The course's modules in order, numbered, with their scheduled sessions' count and first / last week. */
 export async function courseModuleSchedule(courseId, db = pool) {

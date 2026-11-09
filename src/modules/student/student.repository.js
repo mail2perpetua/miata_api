@@ -74,7 +74,7 @@ export async function course(studentId, courseId) {
   return rows[0];
 }
 
-/** Modules of the course available to the student's batch, with their lessons. */
+/** Modules of the course available to the student's batch, with their lessons (a lesson with a week is a weekly session). */
 export async function modulesWithLessons(studentId, courseId) {
   const { rows: modules } = await pool.query(
     `SELECT m.id, m.title, m.description, m.position FROM modules m
@@ -82,7 +82,7 @@ export async function modulesWithLessons(studentId, courseId) {
     [studentId, courseId],
   );
   const { rows: lessons } = await pool.query(
-    `SELECT l.id, l.module_id, l.title, l.content, l.duration_minutes, l.position
+    `SELECT l.id, l.module_id, l.title, l.content, l.duration_minutes, l.position, l.week_number
        FROM lessons l JOIN modules m ON m.id = l.module_id
       WHERE m.course_id = $2 AND ${studentModulePredicate('m.id', '$1')} ORDER BY l.position, l.id`,
     [studentId, courseId],

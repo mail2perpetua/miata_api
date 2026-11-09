@@ -63,8 +63,9 @@ npm run dev
 Open **http://localhost:5173**
 
 **Seeded logins** (after `npm run db:seed`): `admin@miata.local`, `ramesh.agent@miata.local`, `niveditha@miata.local`,
-`arun.kumar@miata.local` … — password `Miata-6C75DR9` the first time, then each account must choose a new password.
-That password is published here, so before the site goes public, sign in to (or deactivate) every seeded account.
+`arun.kumar@miata.local` … — password `Miata-6C75DR9`; each signs straight in to its dashboard (no forced change).
+That password is published here, so before the site goes public, change it (My Profile → Change password) on, or
+deactivate, every seeded account.
 
 ## Migrate later
 

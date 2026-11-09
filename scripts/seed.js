@@ -12,7 +12,7 @@ try {
   const { counts, userIds } = await loadSeed({ log: console.log });
   for (const [table, n] of Object.entries(counts)) console.log(`  ${table.padEnd(30)} ${n}`);
   for (const [from, to] of userIds) console.log(`  seed user ${from} was added as user ${to} (id ${from} was already taken)`);
-  console.log(`Done. Each seeded account signs in once with ${SEED_PASSWORD} and must then choose a new password.`);
+  console.log(`Done. Each seeded account signs in with ${SEED_PASSWORD}; change it before going live.`);
   console.log('That password is in the repository: before going public, sign in to (or deactivate) every seeded account.');
 } catch (err) {
   console.error(err.message);

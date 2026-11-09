@@ -1,6 +1,7 @@
 import { pool } from '../../config/db.js';
 import { AUDIENCE_COLUMNS, AUDIENCE_JOIN, submissionCounts } from '../../repositories/assignments.repository.js';
 import { TEACHING_STATUS_COLUMNS, TEACHING_STATUS_JOIN } from '../../repositories/moduleStatus.repository.js';
+import { professorProfile } from '../../repositories/sessions.repository.js';
 import {
   professorAssignmentPredicate,
   professorAssignmentVisiblePredicate,
@@ -237,9 +238,14 @@ export async function assignableModules(professorId, courseId, batchId = null) {
  */
 export async function teachingModules(professorId, { moduleId = null } = {}, db = pool) {
   const { rows } = await db.query(
-    `SELECT m.id, m.title, m.position, m.course_id, c.title AS course_title, c.code AS course_code, ${TEACHING_STATUS_COLUMNS},
+    `SELECT m.id, m.title, m.description, m.position, m.course_id, c.title AS course_title, c.code AS course_code,
+            c.academic_year AS course_academic_year, c.start_date AS course_start_date, c.end_date AS course_end_date,
+            ${TEACHING_STATUS_COLUMNS},
             (SELECT count(*) FROM modules m2 WHERE m2.course_id = m.course_id AND (m2.position, m2.id) < (m.position, m.id)) + 1 AS number,
             (SELECT count(*) FROM lessons l WHERE l.module_id = m.id) AS lesson_count,
+            (SELECT count(*) FROM lessons l WHERE l.module_id = m.id AND l.week_number IS NULL) AS topic_count,
+            EXISTS (SELECT 1 FROM professor_course_assignments pca WHERE pca.course_id = m.course_id AND pca.professor_id = $1)
+              AS whole_course,
             COALESCE((SELECT array_agg(DISTINCT l.week_number ORDER BY l.week_number) FROM lessons l
                        WHERE l.module_id = m.id AND l.week_number IS NOT NULL), '{}') AS weeks,
             COALESCE((SELECT json_agg(u.full_name ORDER BY u.full_name)
@@ -252,6 +258,60 @@ export async function teachingModules(professorId, { moduleId = null } = {}, db 
     [professorId, moduleId],
   );
   return moduleId ? (rows[0] ?? null) : rows;
+}
+
+/**
+ * The cohorts studying each of some modules: active and inactive batches taking the module's course, unless the module
+ * is restricted to other batches; `mine` when the professor teaches the batch.
+ */
+export async function moduleCohorts(professorId, moduleIds) {
+  if (!moduleIds.length) return [];
+  const { rows } = await pool.query(
+    `SELECT m.id AS module_id, b.id, b.code, b.name, b.is_active, b.start_date, b.end_date,
+            (SELECT count(*) FROM batch_students bs WHERE bs.batch_id = b.id) AS student_count,
+            ${professorBatchPredicate('b.id', '$2')} AS mine
+       FROM modules m
+       JOIN batch_courses bc ON bc.course_id = m.course_id
+       JOIN batches b ON b.id = bc.batch_id
+      WHERE m.id = ANY($1::bigint[])
+        AND (NOT EXISTS (SELECT 1 FROM module_batches mb WHERE mb.module_id = m.id)
+             OR EXISTS (SELECT 1 FROM module_batches mb WHERE mb.module_id = m.id AND mb.batch_id = b.id))
+      ORDER BY b.is_active DESC, b.start_date DESC NULLS LAST, b.name, b.id`,
+    [moduleIds, professorId],
+  );
+  return rows;
+}
+
+/** A module's curriculum topics (lessons without a week) in order, and what is attached to the module. */
+export async function moduleContent(moduleId) {
+  const [{ rows: topics }, { rows: counts }] = await Promise.all([
+    pool.query(
+      `SELECT l.id, l.title, l.content, l.duration_minutes,
+              (SELECT count(*) FROM videos v WHERE v.lesson_id = l.id AND v.is_published) AS video_count
+         FROM lessons l WHERE l.module_id = $1 AND l.week_number IS NULL ORDER BY l.position, l.id`,
+      [moduleId],
+    ),
+    pool.query(
+      `SELECT (SELECT count(*) FROM videos v WHERE v.module_id = $1 AND v.is_published) AS video_count,
+              (SELECT count(*) FROM assignments a WHERE a.module_id = $1 AND a.is_published) AS assignment_count`,
+      [moduleId],
+    ),
+  ]);
+  return { topics, ...counts[0] };
+}
+
+/** The course's professors (active accounts), with their profile: who teaches a module nobody else is allocated to. */
+export async function courseProfessorProfiles(courseId) {
+  const { rows } = await pool.query(
+    `SELECT ${professorProfile('u', 'pp')} AS professor
+       FROM professor_course_assignments pca
+       JOIN users u ON u.id = pca.professor_id AND u.is_active
+       LEFT JOIN professor_profiles pp ON pp.user_id = u.id
+      WHERE pca.course_id = $1
+      ORDER BY u.full_name, u.id`,
+    [courseId],
+  );
+  return rows;
 }
 
 /** How many of `studentIds` belong to the batch and are enrolled in the course (selected recipients must all be). */

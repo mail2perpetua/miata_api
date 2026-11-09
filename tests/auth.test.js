@@ -112,7 +112,7 @@ describe('refresh tokens', () => {
   });
 });
 
-describe('mandatory password reset for admin-created accounts', () => {
+describe('mandatory password reset (course-completion policy)', () => {
   it('returns a single-use reset token instead of a session until a new password is set', async () => {
     const user = await createUser('professor', { mustResetPassword: true });
     const res = await api().post('/api/auth/login').send({ email: user.email, password: PASSWORD });

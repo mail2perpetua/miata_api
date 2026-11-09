@@ -5,9 +5,46 @@ const dayFmt = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short'
 /** A calendar date for messages: 'YYYY-MM-DD' → '4 Oct 2026'. */
 export const formatDay = (isoDate) => dayFmt.format(new Date(`${isoDate}T00:00:00Z`));
 
+/** The calendar date of an instant in APP_TIMEZONE as 'YYYY-MM-DD'. */
+export const calendarDate = (instant) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: env.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(instant));
+
 /** Today's calendar date in APP_TIMEZONE as 'YYYY-MM-DD'. */
-export const today = () =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: env.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+export const today = () => calendarDate(Date.now());
+
+/** ISO weekday of a 'YYYY-MM-DD': 1 = Monday … 7 = Sunday. */
+export const isoWeekday = (isoDate) => ((new Date(`${isoDate}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+
+/** How far `timeZone` is ahead of UTC at the instant `ms`, in milliseconds. */
+function zoneOffset(ms, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).formatToParts(new Date(ms));
+  const p = Object.fromEntries(parts.map(({ type, value }) => [type, Number(value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+}
+
+/**
+ * The instant of a wall-clock date and time ('YYYY-MM-DD', 'HH:MM' or 'HH:MM:SS') in `timeZone`, as an ISO string. A time
+ * skipped when clocks go forward moves forward with them; a time repeated when clocks go back is the first of the two.
+ */
+export function zonedInstant(isoDate, time, timeZone = env.timeZone) {
+  const [y, mo, d] = isoDate.split('-').map(Number);
+  const [h, mi, s = 0] = time.split(':').map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, mi, s);
+  // The zone's offsets a day either side: equal except around a daylight-saving change.
+  const before = zoneOffset(wall - 86_400_000, timeZone);
+  const after = zoneOffset(wall + 86_400_000, timeZone);
+  const valid = [wall - before, wall - after].filter((ms, i) => zoneOffset(ms, timeZone) === (i ? after : before));
+  return new Date(valid.length ? Math.min(...valid) : wall - before).toISOString();
+}
 
 /** 'YYYY-MM-DD' plus `days` calendar days. */
 export function addDays(isoDate, days) {

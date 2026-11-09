@@ -26,9 +26,9 @@ async function startSession(user, meta, db = pool) {
 }
 
 /**
- * Verify credentials for the role chosen on the login page. If the account owes a password reset
- * (first login, course completion), no session is created: a single-use reset token is returned
- * instead, so the reset cannot be skipped.
+ * Verify credentials for the role chosen on the login page and start a session. First sign-in never forces a password
+ * change; only the course-completion policy (Admin → Settings) can make an account owe a reset, and then no session is
+ * created: a single-use reset token is returned instead, so the reset cannot be skipped.
  */
 export async function login({ email, password, remember, role }, meta) {
   const user = await findUserByEmail(email);

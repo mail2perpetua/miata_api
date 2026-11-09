@@ -219,7 +219,7 @@ describe('agent applications (Apply Now)', () => {
       created_by: agent.user.id,
     });
     const user = await pool.query('SELECT role, must_reset_password FROM users WHERE id = $1', [id]);
-    assert.deepEqual(user.rows[0], { role: 'student', must_reset_password: true }, 'the student chooses their own password');
+    assert.deepEqual(user.rows[0], { role: 'student', must_reset_password: false }, 'no forced password change at first sign-in');
     const enrolments = await pool.query('SELECT 1 FROM course_enrolments WHERE student_id = $1', [id]);
     assert.equal(enrolments.rowCount, 0, 'enrolment stays with MIATA');
 

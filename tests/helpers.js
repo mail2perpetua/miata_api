@@ -40,7 +40,7 @@ export async function createUser(role, overrides = {}) {
         fullName: overrides.fullName ?? `${role[0].toUpperCase()}${role.slice(1)} ${counter}`,
         password: overrides.password ?? PASSWORD,
         mustResetPassword: overrides.mustResetPassword ?? false,
-        resetReason: overrides.mustResetPassword ? 'account_created' : null,
+        resetReason: overrides.mustResetPassword ? 'course_completed' : null,
       },
       db,
     ),

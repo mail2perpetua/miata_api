@@ -39,6 +39,7 @@ numbered file.
 | `015_course_timetable.sql` | Course timetables inside the course structure: `courses.academic_year` / `start_date` / `end_date` / `schedule_notes` and `lessons.week_number` (plus lecturer columns on modules, moved by 016). Drops the separate `timetables`, `timetable_streams` and `timetable_sessions` tables of the withdrawn `014_timetables.sql` (development databases only, never used by the application; the migration stops if any still holds rows) and removes that file's `schema_migrations` record |
 | `016_course_lecturers.sql` | `course_lecturers` (a course's lecturer allocations: name, optional professor account, allocation, day, times, session length) and `lessons.course_lecturer_id` (the lecturer of a weekly session). The lecturer columns 015 put on modules move here — one course lecturer per distinct name and course, scheduled lessons linked — and are dropped |
 | `017_module_status.sql` | `module_statuses`: how far the teaching of each module has got (`not_started` / `in_progress` / `completed`, with start and completion times), set by the professors who teach it |
+| `018_no_forced_first_login_reset.sql` | Clears the pending password resets of reason `account_created` / `admin_request`: first sign-in no longer forces a password change. Resets owed under the course-completion policy (`course_completed`) are kept |
 
 These files replace the earlier two-file schema (`001_initial_schema.sql`, `002_student_status_view.sql`). The resulting
 schema was compared object by object with the old one (columns, types, defaults, constraints, indexes, triggers, views) and
@@ -57,9 +58,9 @@ users whose ids those admins already hold get the next free ids (every reference
 entries get ids after the existing ones. Anything else already in the database stops the seed before it writes, so existing
 data is never changed or deleted.
 
-Every seeded account signs in once with the password `Miata-6C75DR9` and must then choose a new one
-(`must_reset_password`, reason `admin_request`). The password is published in this repository, so sign in to (or
-deactivate) every seeded account before the site goes public. The seed holds exactly the accounts the
+Every seeded account signs straight in with the password `Miata-6C75DR9` (no forced change). The password is published
+in this repository, so change it (My Profile → Change password) on, or deactivate, every seeded account before the site
+goes public. The seed holds exactly the accounts the
 application needs, all active: the admin `admin@miata.local`; agents `ramesh.agent@` and `priya.agent@`; the 2026–2027
 timetable's lecturers as the five professors — `niveditha@`, `jai@`, `saranya@`, `suzmitha@`, `bagyavasan@` (sample
 addresses: the documents give none); and five students — `arun.kumar@`, `priya.sharma@`, `sneha.reddy@`, `meera.iyer@`,
@@ -105,7 +106,8 @@ The data that existed before the restructure (the demo dataset) became the seed:
 upload folder copied, a database was built from those files, and `npm run db:compare` confirmed every table identical to
 the original (same row counts, same row checksums, no duplicates). Until 29 Oct 2026 it was loaded into a separate mock
 database (`miata_mock_db`); that flow was removed, the files moved to `database/seed`, the sample settings (placeholder bank
-details) were dropped, and the accounts were set to require a new password at first sign-in. `database/seed` is the only
+details) were dropped, and the accounts were set to require a new password at first sign-in (withdrawn on 4 Nov 2026:
+they now sign straight in). `database/seed` is the only
 source of the seed data.
 
 ## Database script
@@ -174,7 +176,7 @@ app_settings (key → JSONB)
 ### Identity & access
 | Table | Key columns | Notes |
 |---|---|---|
-| `users` | `email` (unique, enforced lowercase), `password_hash` (bcrypt), `full_name`, `phone`, `role` (`admin`/`agent`/`professor`/`student`), `is_active`, `deactivated_reason` (`admin`/`course_expired`, null while active), `must_reset_password`, `password_reset_reason` (`account_created`/`course_completed`/`admin_request`), `token_version`, `last_login_at` | One role per account. Incrementing `token_version` invalidates every access token issued before. |
+| `users` | `email` (unique, enforced lowercase), `password_hash` (bcrypt), `full_name`, `phone`, `role` (`admin`/`agent`/`professor`/`student`), `is_active`, `deactivated_reason` (`admin`/`course_expired`, null while active), `must_reset_password`, `password_reset_reason` (`course_completed`; `account_created`/`admin_request` are no longer set, see migration 018), `token_version`, `last_login_at` | One role per account. Incrementing `token_version` invalidates every access token issued before. |
 | `student_profiles` | `user_id` PK/FK, `student_code` (sequence default `STU1001`…), `date_of_birth`, `address`, `city`, `country`, `qualification`, `access_expired_on` | `access_expired_on`: the course end date already dealt with (see *Course access periods*). |
 | `professor_profiles` | `user_id`, `employee_code` (`PRF1001`…), `department`, `specialization`, `qualification`, `bio` | |
 | `agent_profiles` | `user_id`, `referral_code` (UNIQUE, `^[A-Z0-9]{6,16}$`), `organization`, `city`, `country` | Codes are random (`AGT` + 5 characters), so they cannot be guessed in sequence. |

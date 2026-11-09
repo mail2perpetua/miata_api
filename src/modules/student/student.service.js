@@ -15,6 +15,7 @@ import { feeTotals, paymentProof, studentFees, studentPayments } from '../../rep
 import * as submissions from '../../repositories/submissions.repository.js';
 import { getAttachment } from '../admin/assignments/assignments.service.js';
 import { upcomingForStudent } from '../meetings/meetings.service.js';
+import { courseSchedule } from './schedule.service.js';
 import * as repo from './student.repository.js';
 
 const invalid = (field, message) => new AppError(422, 'VALIDATION_ERROR', message, { [field]: message });
@@ -87,12 +88,13 @@ export async function courses(studentId) {
 export async function courseDetail(studentId, courseId) {
   const enrolment = await requireCourseAccess(studentId, courseId);
   const policy = await getCompletionPolicy();
-  const [course, modules, videos, assignments, moduleRows] = await Promise.all([
+  const [course, modules, videos, assignments, moduleRows, schedule] = await Promise.all([
     repo.course(studentId, courseId),
     repo.modulesWithLessons(studentId, courseId),
     repo.videos(studentId, { courseId }),
     studentAssignments(studentId, { courseId }),
     repo.moduleProgress(studentId, courseId),
+    courseSchedule(studentId, courseId),
   ]);
   const statusById = Object.fromEntries(withModuleStatus(moduleRows, policy).map((m) => [m.id, m]));
   const [enrolmentWithProgress] = attachProgress([enrolment], policy);
@@ -105,10 +107,14 @@ export async function courseDetail(studentId, courseId) {
       progress: statusById[m.id]?.progress,
       videos: videos.filter((v) => v.module_id === m.id),
       assignments: assignments.filter((a) => a.module_id === m.id),
+      // Who teaches the module, its weekly sessions (dated, with status), how many are done, and the next one.
+      ...schedule.forModule(m.id),
     })),
     // Content attached to the course but not to a module.
     generalVideos: videos.filter((v) => !v.module_id),
     generalAssignments: assignments.filter((a) => !a.module_id),
+    // The course's next classes: weekly sessions and the batch's online classes.
+    upcomingClasses: schedule.upcoming,
   };
 }
 

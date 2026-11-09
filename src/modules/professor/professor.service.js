@@ -1,14 +1,17 @@
 import { withTransaction } from '../../config/db.js';
 import { AppError, conflict, forbidden, notFound } from '../../utils/AppError.js';
+import { today } from '../../utils/dates.js';
 import { logActivity } from '../../services/activity.service.js';
 import { evaluateCourseCompletion } from '../../services/completion.service.js';
 import { notifyUsers } from '../../services/notification.service.js';
 import { attachProgress, progressByGroup } from '../../services/progress.service.js';
+import { classStats, moduleFaculty, sessionClass } from '../../services/sessions.service.js';
 import { getCompletionPolicy } from '../../services/settings.service.js';
 import { deleteStoredFile, recordUpload } from '../../services/storage.service.js';
 import * as assignments from '../../repositories/assignments.repository.js';
 import { batchEnrolments } from '../../repositories/batches.repository.js';
 import { setTeachingStatus } from '../../repositories/moduleStatus.repository.js';
+import { moduleProfessors, moduleSessions } from '../../repositories/sessions.repository.js';
 import * as submissions from '../../repositories/submissions.repository.js';
 import { upcomingForProfessor } from '../meetings/meetings.service.js';
 import * as repo from './professor.repository.js';
@@ -74,7 +77,71 @@ export async function assignableModules(professorId, courseId, batchId = null) {
 
 const MODULE_STATUS_LABELS = { not_started: 'Not Started', in_progress: 'In Progress', completed: 'Completed' };
 
-export const teachingModules = (professorId) => repo.teachingModules(professorId);
+/** The module's weekly sessions, dated, each marked `mine` when a lecturer linked to the professor teaches it. */
+function datedSessions(rows, professorId) {
+  const now = Date.now();
+  const todayIso = today();
+  return rows.map((row) => ({ ...sessionClass(row, now, todayIso), mine: row.lecturer_professor_id === professorId }));
+}
+
+/** A module with its teaching progress: sessions held of its total, the professor's own sessions and topics, its cohorts. */
+function withTeaching(module, sessions, cohorts) {
+  const mine = sessions.filter((s) => s.mine);
+  return {
+    ...module,
+    session_count: sessions.length,
+    sessions_completed: sessions.filter((s) => s.status === 'completed').length,
+    my_session_count: mine.length,
+    my_topics: [...new Set(mine.map((s) => s.topic))],
+    next_session: sessions.find((s) => s.status === 'upcoming') ?? null,
+    cohorts: cohorts.map(({ module_id: _m, ...batch }) => batch),
+  };
+}
+
+/** The modules whose status the professor keeps up to date (or one of them), with their teaching progress and cohorts. */
+export async function teachingModules(professorId, { moduleId = null } = {}) {
+  const found = await repo.teachingModules(professorId, { moduleId });
+  const modules = moduleId ? (found ? [found] : []) : found;
+  const ids = modules.map((m) => m.id);
+  const [sessionRows, cohorts] = await Promise.all([moduleSessions(ids), repo.moduleCohorts(professorId, ids)]);
+  const sessions = datedSessions(sessionRows, professorId);
+  const result = modules.map((m) =>
+    withTeaching(
+      m,
+      sessions.filter((s) => s.module_id === m.id),
+      cohorts.filter((c) => c.module_id === m.id),
+    ),
+  );
+  return moduleId ? (result[0] ?? null) : result;
+}
+
+/**
+ * One of the professor's modules: its teaching progress, curriculum topics, dated session schedule, faculty (its
+ * lecturers and module professors, else the course's professors), cohorts and what is attached to it. 404 outside the
+ * modules whose status they keep up to date.
+ */
+export async function moduleDetail(professorId, moduleId) {
+  const module = await teachingModules(professorId, { moduleId });
+  if (!module) throw notFound('Module');
+  const [sessionRows, content, professors, courseProfessors] = await Promise.all([
+    moduleSessions([moduleId]),
+    repo.moduleContent(moduleId),
+    moduleProfessors(module.course_id),
+    repo.courseProfessorProfiles(module.course_id),
+  ]);
+  const sessions = datedSessions(sessionRows, professorId);
+  return {
+    ...module,
+    ...content,
+    sessions,
+    session_stats: classStats(sessions),
+    faculty: moduleFaculty(
+      sessions,
+      professors.filter((p) => p.module_id === moduleId),
+      courseProfessors.map(({ professor }) => ({ professor, via_batch: false })),
+    ),
+  };
+}
 
 export async function setModuleStatus(professor, moduleId, status) {
   await withTransaction(async (db) => {
@@ -94,7 +161,7 @@ export async function setModuleStatus(professor, moduleId, status) {
       db,
     );
   });
-  return repo.teachingModules(professor.id, { moduleId });
+  return teachingModules(professor.id, { moduleId });
 }
 
 // ─── Assignment authoring ───────────────────────────────────────────────

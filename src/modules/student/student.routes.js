@@ -19,6 +19,7 @@ router.get('/courses', ctrl.courses);
 router.get('/courses/:courseId', validate({ params: courseParams }), ctrl.course);
 router.get('/modules', validate({ query: z.object({ courseId: id.optional() }) }), ctrl.modules);
 router.get('/timetable', ctrl.timetable);
+router.get('/classes', validate({ query: z.object({ courseId: id.optional(), moduleId: id.optional() }) }), ctrl.classes);
 
 router.get(
   '/videos',

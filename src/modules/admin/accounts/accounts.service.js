@@ -80,10 +80,11 @@ function splitInput(role, data) {
 }
 
 /**
- * Admin-created accounts must choose their own password before they can sign in. A welcome e-mail with their account
- * details and a single-use set-password link (valid SETUP_TOKEN_TTL_HOURS) goes to the account's address — passwords are
- * never e-mailed. The admin may also set a temporary password to hand over in person; without SMTP it is required, as the
- * e-mail cannot be sent. `afterCreate(user, db)` runs inside the same transaction (enrolments, referral, teaching assignments).
+ * Admin-created accounts sign in straight to their dashboard: no password change is forced. A welcome e-mail with their
+ * account details and a single-use set-password link (valid SETUP_TOKEN_TTL_HOURS) goes to the account's address —
+ * passwords are never e-mailed. The admin may also set a temporary password to hand over in person, which works as-is; without
+ * SMTP it is required, as the e-mail cannot be sent. `afterCreate(user, db)` runs inside the same transaction (enrolments,
+ * referral, teaching assignments).
  * Returns the account with `welcomeEmail: { status: sent|failed|skipped, error, recipient }`.
  */
 export async function createManagedAccount(role, data, actor, afterCreate) {
@@ -102,8 +103,6 @@ export async function createManagedAccount(role, data, actor, afterCreate) {
         phone: data.phone,
         // Without a temporary password the account gets a random one nobody knows: the set-up link is the only way in.
         password: data.temporaryPassword ?? randomToken(32),
-        mustResetPassword: true,
-        resetReason: 'account_created',
         profile,
       },
       db,
@@ -194,14 +193,11 @@ export async function setAccountStatus(role, userId, isActive, actor) {
   return getUserWithProfile(userId);
 }
 
-/** For users who cannot use the email reset link: set a temporary password they must change at next sign-in. */
+/** For users who cannot use the email reset link: set a temporary password they sign in with directly (no forced change). */
 export async function setTemporaryPassword(role, userId, temporaryPassword, actor) {
   await withTransaction(async (db) => {
     const user = await findManaged(role, userId, db, { lock: true });
-    await db.query(
-      `UPDATE users SET password_hash = $2, must_reset_password = TRUE, password_reset_reason = 'admin_request' WHERE id = $1`,
-      [userId, await hashPassword(temporaryPassword)],
-    );
+    await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, await hashPassword(temporaryPassword)]);
     await endAllSessions(userId, db);
     await logActivity(
       {

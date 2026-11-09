@@ -7,9 +7,8 @@ import { pool } from '../src/config/db.js';
 import { buildDatabaseScript, DATABASE_SCRIPT, loadSeed, readSeedTable, SEED_PASSWORD, SEED_TABLES } from '../scripts/lib/seed.js';
 import { api, closeDatabase, createUser, resetDatabase } from './helpers.js';
 
-/** Sign in as a seeded account, skipping the new-password step every seeded account must take first. */
+/** Sign in as a seeded account. */
 async function signIn(email, role) {
-  await pool.query('UPDATE users SET must_reset_password = FALSE, password_reset_reason = NULL WHERE email = $1', [email]);
   const res = await api().post('/api/auth/login').send({ email, password: SEED_PASSWORD, role });
   assert.equal(res.status, 200, `${email} can sign in`);
   return { Authorization: `Bearer ${res.body.data.accessToken}` };
@@ -49,15 +48,13 @@ describe('seed data', () => {
     }
   });
 
-  it('makes every seeded account choose a new password at first sign-in', async () => {
-    const { rows } = await pool.query(
-      `SELECT count(*)::int AS n FROM users WHERE must_reset_password AND password_reset_reason = 'admin_request'`,
-    );
-    assert.equal(rows[0].n, 13);
+  it('lets every seeded account sign straight in, with no forced password change', async () => {
+    const { rows } = await pool.query(`SELECT count(*)::int AS n FROM users WHERE must_reset_password`);
+    assert.equal(rows[0].n, 0);
     const res = await api().post('/api/auth/login').send({ email: 'admin@miata.local', password: SEED_PASSWORD, role: 'admin' });
     assert.equal(res.status, 200);
-    assert.equal(res.body.data.passwordResetRequired, true);
-    assert.equal(res.body.data.accessToken, undefined, 'no session until a new password is set');
+    assert.equal(res.body.data.passwordResetRequired, undefined);
+    assert.ok(res.body.data.accessToken, 'a session starts at first sign-in');
   });
 
   it('keeps relationships intact and continues id sequences after the loaded rows', async () => {

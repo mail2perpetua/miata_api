@@ -8,7 +8,7 @@ export const SEED_DIR = path.join(API_ROOT, 'database', 'seed');
 export const MIGRATIONS_DIR = path.join(API_ROOT, 'database', 'migrations');
 export const DATABASE_SCRIPT = path.join(API_ROOT, 'database', 'miata_live_db.sql');
 
-// Every seeded account signs in with this password once, then must choose a new one.
+// Every seeded account signs in with this password (no forced change). It is public: change it before going live.
 export const SEED_PASSWORD = 'Miata-6C75DR9';
 
 // Insertion order respects foreign keys. Settings, session tokens and reset tokens are never part of the seed.
@@ -163,7 +163,7 @@ export async function buildDatabaseScript() {
     '-- It is one transaction: if anything fails (for example the database is not empty), nothing is created.',
     '-- Afterwards copy database/seed/uploads/* into UPLOAD_DIR (the seeded videos and payment proofs), then run',
     '-- `npm run create-admin` for your own admin login.',
-    `-- Every seeded account signs in once with ${SEED_PASSWORD} and must then choose a new password.`,
+    `-- Every seeded account signs in with ${SEED_PASSWORD}; change it (My Profile → Change password) before going live.`,
     '',
     "SET client_encoding = 'UTF8';",
     'SET standard_conforming_strings = on;',

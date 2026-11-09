@@ -70,6 +70,7 @@ router.get(
   ctrl.courseModules,
 );
 router.get('/modules', ctrl.modules);
+router.get('/modules/:moduleId', validate({ params: moduleParams }), ctrl.moduleDetail);
 router.put('/modules/:moduleId/status', validate({ params: moduleParams, body: moduleStatusSchema }), ctrl.setModuleStatus);
 router.get('/batches', ctrl.batches);
 router.get('/timetable', ctrl.timetable);

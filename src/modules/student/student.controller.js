@@ -1,6 +1,7 @@
 import { created, send } from '../../utils/http.js';
 import { sendStoredFile } from '../../services/storage.service.js';
 import { studentTimetables } from '../admin/courses/timetable.service.js';
+import { classSchedule } from './schedule.service.js';
 import * as service from './student.service.js';
 
 export async function dashboard(req, res) {
@@ -82,4 +83,9 @@ export async function paymentProof(req, res) {
 /** Weekly timetables of the student's courses (sessions of the modules available to them). */
 export async function timetable(req, res) {
   send(res, await studentTimetables(req.user.id));
+}
+
+/** Every class of the student's courses, dated: weekly sessions and online classes, with the courses to filter by. */
+export async function classes(req, res) {
+  send(res, await classSchedule(req.user.id, req.valid.query));
 }
