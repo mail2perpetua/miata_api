@@ -1,5 +1,6 @@
 import { clientIp, created, send, sendPage } from '../../utils/http.js';
 import * as service from './enquiries.service.js';
+import * as offers from './offerLetter.service.js';
 
 // ─── Public (website contact form) ──────────────────────────────────────
 
@@ -36,4 +37,31 @@ export async function addNote(req, res) {
 
 export async function retryNotification(req, res) {
   send(res, await service.retryNotification(req.valid.params.enquiryId));
+}
+
+// ─── Conditional offer letter ───────────────────────────────────────────
+
+export async function getOfferLetter(req, res) {
+  send(res, await offers.getOfferLetter(req.valid.params.enquiryId));
+}
+
+export async function saveOfferLetter(req, res) {
+  send(res, await offers.saveOfferLetter(req.valid.params.enquiryId, req.valid.body, req.user));
+}
+
+/** The letter as a PDF: inline for the preview, or as a download with ?download=1. */
+export async function offerLetterPdf(req, res) {
+  const { pdf, fileName } = await offers.offerLetterPdf(req.valid.params.enquiryId);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader(
+    'Content-Disposition',
+    `${req.valid.query.download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+  );
+  res.setHeader('Content-Length', pdf.length);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.end(pdf);
+}
+
+export async function sendOfferLetter(req, res) {
+  send(res, await offers.sendOfferLetter(req.valid.params.enquiryId, req.user));
 }

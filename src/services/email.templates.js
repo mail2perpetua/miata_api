@@ -1,4 +1,12 @@
 import { env } from '../config/env.js';
+import {
+  INSTITUTION,
+  PAYMENT_WINDOW,
+  SIGNATORY,
+  feeFigures,
+  formatLetterDate,
+  programmeName,
+} from '../modules/enquiries/offerLetter.content.js';
 
 const escapeHtml = (s = '') =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -185,4 +193,64 @@ export function meetingEmail(kind, { meeting, student, changes = [] }) {
      <p style="font-size:12px;color:#6b7a90">See all your online classes in <a href="${escapeHtml(portal)}">MIATA</a>.</p>`,
   );
   return { subject: `${heading}: ${meeting.title} (${when.short})`, text, html };
+}
+
+// ─── Conditional offer letter ───────────────────────────────────────────
+
+/**
+ * The e-mail that carries a Conditional Letter of Offer (the PDF is attached by the caller). `letter` uses the camelCase
+ * letter fields (see offerLetter.service.js letterData()).
+ */
+export function offerLetterEmail(letter) {
+  const f = feeFigures(letter);
+  const ref = letter.referenceNumber;
+  const summary = [
+    ['Reference number', ref],
+    ['Programme', letter.courseTitle],
+    ...(letter.studyMode ? [['Mode of study', letter.studyMode]] : []),
+    ['Course start date', formatLetterDate(letter.startDate)],
+    ['Total tuition fee', f.money(f.fee)],
+    ['Initial deposit', `${f.money(f.deposit)} (non-refundable)`],
+  ];
+  const window = `${PAYMENT_WINDOW.days} days`;
+  const steps = [
+    `Pay the initial deposit of ${f.money(f.deposit)} within ${window} of receiving your letter to secure your place.` +
+      (f.discount > 0
+        ? ` Alternatively, settle the full tuition fee in one payment within the same ${window} and receive an instant ${f.money(f.discount)} discount (${f.money(f.fullPayment)} in total).`
+        : ''),
+    `E-mail your proof of payment to ${INSTITUTION.email}, quoting your reference number ${ref} and your passport details.`,
+    'Once your deposit is received, we will issue your Unconditional Offer Letter confirming your enrolment.',
+  ];
+  const intro = `Congratulations! ${INSTITUTION.name} is pleased to offer you a conditional place in the ${programmeName(letter.courseTitle)}, starting on ${formatLetterDate(letter.startDate)}.`;
+  const attached =
+    'Your Letter of Offer is attached to this e-mail as a PDF. Please read it carefully, together with its Annexure (Internship, Clinical Training, Stipend, and Employment Policy), which forms part of the offer.';
+  const help = `The bank details for your payment are set out in the letter. If you have any questions, simply reply to this e-mail or contact the Admissions Office at ${SIGNATORY.email} or ${SIGNATORY.phone}.`;
+  const signOff = [SIGNATORY.name, SIGNATORY.title, INSTITUTION.name];
+
+  const text = [
+    `Dear ${letter.studentName},`,
+    intro,
+    attached,
+    `Your offer\n${detailText(summary)}`,
+    `To secure your place\n${steps.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}`,
+    help,
+    'We look forward to welcoming you to MIATA.',
+    `Warm regards,\n${signOff.join('\n')}`,
+  ].join('\n\n');
+
+  const html = layout(
+    'Your Conditional Offer of Admission',
+    `${paragraph(`Dear ${letter.studentName},`)}
+     ${paragraph(intro)}
+     ${paragraph(attached)}
+     <div style="background:#f8f5ec;border-left:3px solid #c9a033;border-radius:8px;padding:8px 12px;margin:18px 0">${detailTable(summary)}</div>
+     <p style="font-size:14px;line-height:1.6;margin:18px 0 6px;color:#0e2a54"><strong>To secure your place</strong></p>
+     <ol style="font-size:14px;line-height:1.6;padding-left:20px;margin:0 0 16px">${steps
+       .map((s) => `<li style="margin-bottom:6px">${escapeHtml(s)}</li>`)
+       .join('')}</ol>
+     ${paragraph(help)}
+     ${paragraph('We look forward to welcoming you to MIATA.')}
+     <p style="font-size:14px;line-height:1.6;margin-top:20px">Warm regards,<br><strong>${escapeHtml(signOff[0])}</strong><br>${escapeHtml(signOff[1])}<br><span style="color:#6b7a90">${escapeHtml(signOff[2])}</span></p>`,
+  );
+  return { subject: `Conditional Offer of Admission – ${letter.courseTitle} | MIATA (Ref. ${ref})`, text, html };
 }

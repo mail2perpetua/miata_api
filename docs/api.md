@@ -178,13 +178,17 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 
 | Method & path | Body / query |
 |---|---|
-| `GET /admin/enquiries` | `status (new\|contacted\|follow_up\|converted\|closed), source (website\|admin), from, to (YYYY-MM-DD), search, sort` |
+| `GET /admin/enquiries` | `status (new\|contacted\|follow_up\|converted\|closed), source (website\|admin), offerStatus (pending\|generated\|sent), from, to (YYYY-MM-DD), search, sort`. Each row has `offerStatus`, `offerReference`, `offerSentAt`, `offerEmailStatus` (its conditional offer letter). |
 | `GET /admin/enquiries/counts` | Count per status |
 | `POST /admin/enquiries` | Manual entry (same fields as the public form; no notification email) |
-| `GET /admin/enquiries/:enquiryId` | With the notes timeline |
+| `GET /admin/enquiries/:enquiryId` | With the notes timeline and `offerLetter` (the conditional offer letter, or `null` while pending) |
 | `PATCH /admin/enquiries/:enquiryId` | `{ status?, followUpOn? }`. A status change adds a timeline note. |
 | `POST /admin/enquiries/:enquiryId/notes` | `{ note }` |
 | `POST /admin/enquiries/:enquiryId/notify` | Retry the notification email |
+| `GET /admin/enquiries/:enquiryId/offer-letter` | Conditional offer letter: `offerLetter` (stored letter or `null`), `draft` (the saved details, or a first draft prefilled from the enquiry, a student account with the same e-mail — profile address / country, agent-applied course — the course catalogue and the fee currency), `prefilledFrom`, `courses` (active, with fee, duration, start and next batch start), `email { to, configured, subject, fileName }` |
+| `PUT /admin/enquiries/:enquiryId/offer-letter` | `{ studentName, address? (≤ 6 lines), country?, courseId?, courseTitle, studyMode?, startDate, endDate (> start), currency, tuitionFee (> 0), depositAmount (> 0, ≤ fee), fullPaymentDiscount (< fee) }`. Generates (first time: reference `MIATA-<year>-<n>`) or updates the letter, dated today; status `generated`. A sent letter that is changed goes back to `generated`. Adds a timeline note. 409 while a send is in flight. |
+| `GET /admin/enquiries/:enquiryId/offer-letter/pdf` | The letter as an A4 PDF (`?download=1` for an attachment). While `sent`, the stored copy of exactly what was e-mailed. |
+| `POST /admin/enquiries/:enquiryId/offer-letter/send` | E-mails the PDF to the enquiry's address (reply-to info@miataedu.org). Returns the dialog data plus `delivery { status: sent\|failed\|skipped, error }`; only a delivery the mail server accepted makes the letter `sent` (and adds a timeline note). 409 when not generated, when SMTP is not configured (`EMAIL_NOT_CONFIGURED`) or when a send is already in flight (double click). |
 | `GET /admin/settings` | `completionPolicy`, `fees { currency, paymentInstructions }`, email configuration status |
 | `PUT /admin/settings/fees` | `{ currency (3 letters, e.g. AUD), paymentInstructions? (≤ 2000) }`: the currency of every fee and payment, and the transfer details students see |
 | `PUT /admin/settings/completion-policy` | `{ requireAllVideos, requireAllAssignments, videoWatchThreshold (50–100), logoutOnCompletion, passwordResetOnCompletion (next_login\|email_link\|none) }`. At least one requirement must be on. |

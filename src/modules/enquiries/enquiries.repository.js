@@ -16,20 +16,26 @@ export async function setEmailOutcome(id, { status, error = null }) {
   await pool.query('UPDATE enquiries SET email_status = $2, email_error = $3 WHERE id = $1', [id, status, error]);
 }
 
-export async function listEnquiries({ page, pageSize, search, sort, order, status, source, from, to }) {
+export async function listEnquiries({ page, pageSize, search, sort, order, status, source, from, to, offerStatus }) {
   const q = new SqlBuilder();
   q.search(search, ['e.name', 'e.email', 'e.phone', 'e.subject', 'e.course_interest']);
   if (status) q.where(`e.status = ${q.param(status)}`);
   if (source) q.where(`e.source = ${q.param(source)}`);
   if (from) q.where(`e.created_at >= ${q.param(from)}::date`);
   if (to) q.where(`e.created_at < ${q.param(to)}::date + 1`);
+  if (offerStatus === 'pending') q.where('o.id IS NULL');
+  else if (offerStatus) q.where(`o.status = ${q.param(offerStatus)}`);
   return paged(
     pool,
     `SELECT e.id, e.name, e.email, e.phone, e.subject, e.course_interest, e.source, e.status, e.follow_up_on,
             e.email_status, e.created_at, e.updated_at, left(e.message, 160) AS message_preview,
             (SELECT count(*) FROM enquiry_notes n WHERE n.enquiry_id = e.id) AS note_count,
+            COALESCE(o.status, 'pending') AS offer_status, o.reference_number AS offer_reference,
+            o.sent_at AS offer_sent_at, o.email_status AS offer_email_status,
             count(*) OVER () AS total_count
-       FROM enquiries e ${q.whereClause()}
+       FROM enquiries e
+       LEFT JOIN enquiry_offer_letters o ON o.enquiry_id = e.id
+       ${q.whereClause()}
        ${orderBy(sort, order, SORTS, 'created_at')}
        ${limitOffset(q, { page, pageSize })}`,
     q.params,

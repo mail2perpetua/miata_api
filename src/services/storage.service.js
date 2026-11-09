@@ -8,7 +8,13 @@ import { logger } from '../utils/logger.js';
  * Local-disk file storage. Only metadata is stored in PostgreSQL (`files` table).
  * To move to S3/Azure later, re-implement these functions; callers only use storage keys.
  */
-export const STORAGE_DIRS = { video: 'videos', attachment: 'attachments', submission: 'submissions', payment_proof: 'payment-proofs' };
+export const STORAGE_DIRS = {
+  video: 'videos',
+  attachment: 'attachments',
+  submission: 'submissions',
+  payment_proof: 'payment-proofs',
+  offer_letter: 'offer-letters', // the exact PDF e-mailed with each conditional offer letter
+};
 
 export async function ensureUploadDirs() {
   await Promise.all(Object.values(STORAGE_DIRS).map((d) => fs.mkdir(path.join(env.uploads.dir, d), { recursive: true })));

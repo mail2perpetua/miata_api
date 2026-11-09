@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { validate } from '../../middleware/validate.js';
 import * as ctrl from './enquiries.controller.js';
 import * as s from './enquiries.schemas.js';
+import { offerLetterSchema, offerPdfQuery } from './offerLetter.schemas.js';
 
 const router = Router();
 
@@ -12,5 +13,11 @@ router.get('/enquiries/:enquiryId', validate({ params: s.enquiryIdParams }), ctr
 router.patch('/enquiries/:enquiryId', validate({ params: s.enquiryIdParams, body: s.updateEnquirySchema }), ctrl.update);
 router.post('/enquiries/:enquiryId/notes', validate({ params: s.enquiryIdParams, body: s.noteSchema }), ctrl.addNote);
 router.post('/enquiries/:enquiryId/notify', validate({ params: s.enquiryIdParams }), ctrl.retryNotification);
+
+// Conditional offer letter: details + draft, generate (save), PDF preview / download, e-mail to the enquirer.
+router.get('/enquiries/:enquiryId/offer-letter', validate({ params: s.enquiryIdParams }), ctrl.getOfferLetter);
+router.put('/enquiries/:enquiryId/offer-letter', validate({ params: s.enquiryIdParams, body: offerLetterSchema }), ctrl.saveOfferLetter);
+router.get('/enquiries/:enquiryId/offer-letter/pdf', validate({ params: s.enquiryIdParams, query: offerPdfQuery }), ctrl.offerLetterPdf);
+router.post('/enquiries/:enquiryId/offer-letter/send', validate({ params: s.enquiryIdParams }), ctrl.sendOfferLetter);
 
 export default router;

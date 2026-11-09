@@ -39,6 +39,7 @@ numbered file.
 | `015_course_timetable.sql` | Course timetables inside the course structure: `courses.academic_year` / `start_date` / `end_date` / `schedule_notes` and `lessons.week_number` (plus lecturer columns on modules, moved by 016). Drops the separate `timetables`, `timetable_streams` and `timetable_sessions` tables of the withdrawn `014_timetables.sql` (development databases only, never used by the application; the migration stops if any still holds rows) and removes that file's `schema_migrations` record |
 | `016_course_lecturers.sql` | `course_lecturers` (a course's lecturer allocations: name, optional professor account, allocation, day, times, session length) and `lessons.course_lecturer_id` (the lecturer of a weekly session). The lecturer columns 015 put on modules move here — one course lecturer per distinct name and course, scheduled lessons linked — and are dropped |
 | `017_module_status.sql` | `module_statuses`: how far the teaching of each module has got (`not_started` / `in_progress` / `completed`, with start and completion times), set by the professors who teach it |
+| `019_enquiry_offer_letters.sql` | `enquiry_offer_letters` (one conditional offer letter per enquiry: the details printed on it, status `generated` / `sent`, the last e-mail outcome and the stored copy of the sent PDF) and `offer_letter_reference_seq` for the `MIATA-<year>-<n>` reference numbers |
 | `018_no_forced_first_login_reset.sql` | Clears the pending password resets of reason `account_created` / `admin_request`: first sign-in no longer forces a password change. Resets owed under the course-completion policy (`course_completed`) are kept |
 
 These files replace the earlier two-file schema (`001_initial_schema.sql`, `002_student_status_view.sql`). The resulting
@@ -168,6 +169,7 @@ assignments (course, module?, batch?) ─ 1:N ─ assignment_submissions (attemp
                                                                                 └─ 1:N ─ submission_comments
 assignments ─ N:M ─ students (selected students of a batch assignment) via assignment_students
 enquiries ─ 1:N ─ enquiry_notes
+enquiries ─ 1:1 ─ enquiry_offer_letters (course_id → courses)
 app_settings (key → JSONB)
 ```
 
@@ -226,6 +228,7 @@ app_settings (key → JSONB)
 |---|---|---|
 | `enquiries` | `name`, `email`, `phone`, `subject`, `message`, `course_interest`, `source` (`website`/`admin`), `status` (`new`/`contacted`/`follow_up`/`converted`/`closed`), `follow_up_on`, `email_status` (`pending`/`sent`/`failed`/`skipped`), `email_error`, `ip_address` | The real email outcome is stored, never assumed. |
 | `enquiry_notes` | `enquiry_id`, `author_id`, `note` | Follow-up timeline. Status changes add a note automatically. |
+| `enquiry_offer_letters` | `enquiry_id` (UNIQUE), `reference_number` (UNIQUE, `MIATA-<year>-<n>` from `offer_letter_reference_seq`), `status` (`generated`/`sent`), `letter_date`, `student_name`, `address`, `country`, `course_id?`, `course_title`, `study_mode`, `start_date` < `end_date`, `currency`, `tuition_fee`, `deposit_amount` (≤ fee), `full_payment_discount` (< fee), `email_status` (`sending`/`sent`/`failed`/`skipped`), `email_error`, `sent_at`, `sent_to`, `sent_by`, `sent_count`, `sent_pdf_key` | Conditional offer letter of an enquiry; no row = *pending*. The details are captured when the admin generates it, so the PDF can be rendered again exactly. Changing a sent letter makes it `generated` until re-sent. `sent_pdf_key` (`offer-letters/<uuid>.pdf` under `UPLOAD_DIR`) is the exact PDF that was e-mailed. Not part of the seed. |
 | `notifications` | `user_id`, `type`, `title`, `body`, `link`, `read_at` | In-app notifications (bell). |
 | `activity_logs` | `actor_id`, `action` (e.g. `course.completed`), `entity_type`, `entity_id`, `description`, `metadata` JSONB, `ip_address` | Audit trail for every mutation and security event. |
 | `email_deliveries` | `dedupe_key` (UNIQUE), `kind` (`account_created`/`account_setup`/`meeting_scheduled`/`meeting_updated`/`meeting_cancelled`), `user_id`, `meeting_id?`, `recipient`, `subject`, `status` (`pending`/`sent`/`failed`/`skipped`), `error`, `attempts`, `sent_at` | One row per e-mail to one person, written in the transaction that causes it and sent after commit; the real outcome is stored. The unique `dedupe_key` (e.g. `meeting:12:r2:meeting_updated:user:7`) makes a duplicate notification impossible. Failed / skipped rows can be retried (`claimForRetry`). |

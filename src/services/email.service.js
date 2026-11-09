@@ -18,13 +18,22 @@ export const isEmailConfigured = () => Boolean(transporter && env.smtp.from);
 /**
  * Send an email. Never throws: returns { status: 'sent' | 'failed' | 'skipped', error? }
  * so callers can record the real outcome instead of assuming success.
+ * Optional: `attachments` ([{ filename, content: Buffer, contentType }]) and `replyTo` (where replies go).
  */
-export async function sendEmail({ to, subject, text, html }) {
+export async function sendEmail({ to, subject, text, html, attachments, replyTo }) {
   const recipients = Array.isArray(to) ? to.filter(Boolean) : [to].filter(Boolean);
   if (!isEmailConfigured()) return { status: 'skipped', error: 'SMTP is not configured' };
   if (!recipients.length) return { status: 'skipped', error: 'No recipient configured (ENQUIRY_NOTIFY_EMAIL)' };
   try {
-    await transporter.sendMail({ from: env.smtp.from, to: recipients.join(', '), subject, text, html });
+    await transporter.sendMail({
+      from: env.smtp.from,
+      to: recipients.join(', '),
+      subject,
+      text,
+      html,
+      ...(attachments?.length ? { attachments } : {}),
+      ...(replyTo ? { replyTo } : {}),
+    });
     return { status: 'sent' };
   } catch (err) {
     logger.error('Email delivery failed', { subject, error: err.message });

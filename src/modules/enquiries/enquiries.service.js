@@ -7,6 +7,8 @@ import { sendEmail } from '../../services/email.service.js';
 import { enquiryNotificationEmail } from '../../services/email.templates.js';
 import { notifyRole } from '../../services/notification.service.js';
 import * as repo from './enquiries.repository.js';
+import { findOfferLetter } from './offerLetter.repository.js';
+import { presentOfferLetter } from './offerLetter.service.js';
 
 const STATUS_LABEL = { new: 'New', contacted: 'Contacted', follow_up: 'Follow-up', converted: 'Converted', closed: 'Closed' };
 
@@ -72,7 +74,8 @@ export const enquiryStatusCounts = () => repo.statusCounts();
 export async function getEnquiry(id) {
   const enquiry = await repo.findEnquiry(id);
   if (!enquiry) throw notFound('Enquiry');
-  return { ...enquiry, notes: await repo.enquiryNotes(id) };
+  const [notes, offerLetter] = await Promise.all([repo.enquiryNotes(id), findOfferLetter(id)]);
+  return { ...enquiry, notes, offerLetter: presentOfferLetter(offerLetter) };
 }
 
 /** Status changes are recorded as notes too, giving each enquiry a follow-up timeline. */
