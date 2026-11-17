@@ -28,6 +28,10 @@ export async function setStatus(req, res) {
   send(res, await service.setCourseStatus(req.valid.params.courseId, req.valid.body.isActive, req.user));
 }
 
+export async function remove(req, res) {
+  send(res, await service.deleteCourse(req.valid.params.courseId, req.user));
+}
+
 export async function addModule(req, res) {
   created(res, await service.addModule(req.valid.params.courseId, req.valid.body, req.user));
 }

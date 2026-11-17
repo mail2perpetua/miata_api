@@ -31,6 +31,14 @@ export async function update(req, res) {
   send(res, await service.updateEnquiry(req.valid.params.enquiryId, req.valid.body, req.user));
 }
 
+export async function updateDetails(req, res) {
+  send(res, await service.updateEnquiryDetails(req.valid.params.enquiryId, req.valid.body, req.user));
+}
+
+export async function remove(req, res) {
+  send(res, await service.deleteEnquiry(req.valid.params.enquiryId, req.user));
+}
+
 export async function addNote(req, res) {
   created(res, await service.addNote(req.valid.params.enquiryId, req.valid.body.note, req.user));
 }

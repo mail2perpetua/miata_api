@@ -104,6 +104,41 @@ export async function setCourseStatus(id, isActive, actor) {
   });
 }
 
+/**
+ * Delete a course nobody has used yet. Enrolments (student records and fees), videos and assignments keep a course: it
+ * is deactivated instead. Its curriculum, timetable, lecturers and teaching assignments are deleted with it.
+ */
+export async function deleteCourse(id, actor) {
+  await withTransaction(async (db) => {
+    const { rows } = await db.query(
+      `SELECT c.title,
+              (SELECT count(*) FROM course_enrolments WHERE course_id = c.id) AS enrolments,
+              (SELECT count(*) FROM videos WHERE course_id = c.id) AS videos,
+              (SELECT count(*) FROM assignments WHERE course_id = c.id) AS assignments
+         FROM courses c WHERE c.id = $1 FOR UPDATE`,
+      [id],
+    );
+    const course = rows[0];
+    if (!course) throw notFound('Course');
+    const blockers = [
+      [course.enrolments, 'enrolment'],
+      [course.videos, 'video'],
+      [course.assignments, 'assignment'],
+    ]
+      .filter(([n]) => Number(n))
+      .map(([n, word]) => `${n} ${word}${Number(n) === 1 ? '' : 's'}`);
+    if (blockers.length) {
+      throw conflict(`"${course.title}" cannot be deleted because it has ${blockers.join(', ')}. Deactivate it instead.`, { blockers });
+    }
+    await db.query('DELETE FROM courses WHERE id = $1', [id]);
+    await logActivity(
+      { actorId: actor.id, action: 'course.deleted', entityType: 'course', entityId: id, description: `Course "${course.title}" deleted` },
+      db,
+    );
+  });
+  return { deleted: true };
+}
+
 // ─── Modules & lessons ──────────────────────────────────────────────────
 
 export async function addModule(courseId, data, actor) {
@@ -199,7 +234,11 @@ export async function updateLesson(lessonId, data, actor) {
   return withTransaction(async (db) => {
     const existing = await curriculum.findLesson(lessonId, db);
     if (!existing) throw notFound('Lesson');
-    await assertSchedule(db, data, { courseId: existing.course_id, startDate: existing.course_start_date, endDate: existing.course_end_date });
+    await assertSchedule(db, data, {
+      courseId: existing.course_id,
+      startDate: existing.course_start_date,
+      endDate: existing.course_end_date,
+    });
     const lesson = await curriculum.updateLesson(lessonId, data, db);
     if (data.courseLecturerId) await assignLecturerModules(db, existing.course_id, actor);
     await logActivity(

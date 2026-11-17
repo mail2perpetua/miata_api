@@ -18,6 +18,7 @@ router.post('/courses', validate({ body: s.courseSchema }), ctrl.create);
 router.get('/courses/:courseId', validate({ params: s.courseIdParams }), ctrl.get);
 router.put('/courses/:courseId', validate({ params: s.courseIdParams, body: s.courseSchema }), ctrl.update);
 router.patch('/courses/:courseId/status', validate({ params: s.courseIdParams, body: s.statusSchema }), ctrl.setStatus);
+router.delete('/courses/:courseId', validate({ params: s.courseIdParams }), ctrl.remove);
 router.get('/courses/:courseId/students', validate({ params: s.courseIdParams, query: s.courseStudentsQuery }), ctrl.students);
 // Weekly timetable (optionally one week, module or lecturer) and the course's lecturers.
 router.get('/courses/:courseId/timetable', validate({ params: s.courseIdParams, query: s.timetableQuery }), ctrl.courseTimetable);

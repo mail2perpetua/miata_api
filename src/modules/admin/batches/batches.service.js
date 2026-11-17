@@ -106,7 +106,10 @@ export async function setBatchStatus(id, isActive, actor) {
   return getBatch(id);
 }
 
-/** Only an empty batch can be deleted; anything with students, assignments or material restrictions is deactivated instead. */
+/**
+ * Only an empty batch can be deleted; anything with students, assignments, online classes or material restrictions is
+ * deactivated instead.
+ */
 export async function deleteBatch(id, actor) {
   await withTransaction(async (db) => {
     const batch = await requireBatch(id, db, { lock: true });
@@ -114,6 +117,7 @@ export async function deleteBatch(id, actor) {
     if (refs.students) throw conflict('Remove the students from this batch first, or deactivate it instead.');
     if (refs.assignments) throw conflict('This batch has assignments, which are part of student records. Deactivate it instead.');
     if (refs.materials) throw conflict('Some modules or videos are restricted to this batch. Change their availability first.');
+    if (refs.meetings) throw conflict('This batch has online classes, which are part of its records. Deactivate it instead.');
     await repo.deleteBatch(id, db);
     await logActivity(
       { actorId: actor.id, action: 'batch.deleted', entityType: 'batch', entityId: id, description: `Batch "${batch.name}" deleted` },

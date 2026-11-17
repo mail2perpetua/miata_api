@@ -11,6 +11,9 @@ router.get('/enquiries/counts', ctrl.counts);
 router.post('/enquiries', validate({ body: s.enquirySchema }), ctrl.create);
 router.get('/enquiries/:enquiryId', validate({ params: s.enquiryIdParams }), ctrl.get);
 router.patch('/enquiries/:enquiryId', validate({ params: s.enquiryIdParams, body: s.updateEnquirySchema }), ctrl.update);
+// Edit the enquirer's details (same fields as the form) / delete the enquiry with its notes and offer letter.
+router.put('/enquiries/:enquiryId', validate({ params: s.enquiryIdParams, body: s.enquirySchema }), ctrl.updateDetails);
+router.delete('/enquiries/:enquiryId', validate({ params: s.enquiryIdParams }), ctrl.remove);
 router.post('/enquiries/:enquiryId/notes', validate({ params: s.enquiryIdParams, body: s.noteSchema }), ctrl.addNote);
 router.post('/enquiries/:enquiryId/notify', validate({ params: s.enquiryIdParams }), ctrl.retryNotification);
 

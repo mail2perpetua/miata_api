@@ -13,6 +13,7 @@ import referralRoutes from './referrals/referrals.routes.js';
 import assignmentRoutes from './assignments/assignments.routes.js';
 import videoRoutes from './videos/videos.routes.js';
 import enquiryRoutes from '../enquiries/enquiries.admin.routes.js';
+import applicationRoutes from '../applications/applications.admin.routes.js';
 import settingsRoutes from './settings/settings.routes.js';
 import activityRoutes from './activity/activity.routes.js';
 import { adminMeetingRoutes } from '../meetings/meetings.routes.js';
@@ -36,6 +37,7 @@ for (const routes of [
   adminMeetingRoutes,
   videoRoutes,
   enquiryRoutes,
+  applicationRoutes,
   settingsRoutes,
   activityRoutes,
 ]) {

@@ -77,6 +77,16 @@ export async function updateEnquiry(id, { status, followUpOn }, db) {
   return rows[0] || null;
 }
 
+/** Correct the enquirer's details (name, contact, subject, message, course of interest). */
+export async function updateEnquiryDetails(id, data, db) {
+  const { rows } = await db.query(
+    `UPDATE enquiries SET name = $2, email = $3, phone = $4, subject = $5, message = $6, course_interest = $7
+      WHERE id = $1 RETURNING *`,
+    [id, data.name, data.email, data.phone, data.subject, data.message, data.courseInterest],
+  );
+  return rows[0] || null;
+}
+
 export async function insertNote(enquiryId, authorId, note, db = pool) {
   const { rows } = await db.query('INSERT INTO enquiry_notes (enquiry_id, author_id, note) VALUES ($1, $2, $3) RETURNING *', [
     enquiryId,

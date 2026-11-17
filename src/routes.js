@@ -6,6 +6,7 @@ import authRoutes from './modules/auth/auth.routes.js';
 import profileRoutes from './modules/profile/profile.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
 import publicEnquiryRoutes from './modules/enquiries/enquiries.public.routes.js';
+import publicApplicationRoutes from './modules/applications/applications.public.routes.js';
 import mediaRoutes from './modules/media/media.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import agentRoutes from './modules/agent/agent.routes.js';
@@ -21,6 +22,7 @@ router.get('/health', async (_req, res) => {
 
 router.use('/auth', authRoutes);
 router.use('/enquiries', publicEnquiryRoutes);
+router.use('/applications', publicApplicationRoutes);
 router.use('/media', mediaRoutes);
 router.use('/profile', profileRoutes);
 router.use('/notifications', notificationRoutes);

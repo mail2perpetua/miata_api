@@ -104,7 +104,7 @@ export function welcomeEmail(user, { setupLink, validHours, details, resend = fa
 
 // ─── Online classes ─────────────────────────────────────────────────────
 
-export const PLATFORM_LABEL = { google_meet: 'Google Meet', zoom: 'Zoom' };
+export const PLATFORM_LABEL = { google_meet: 'Google Meet', zoom: 'Zoom', teams: 'Microsoft Teams' };
 const CHANGE_LABEL = {
   title: 'Title',
   batch: 'Batch',
@@ -253,4 +253,57 @@ export function offerLetterEmail(letter) {
      <p style="font-size:14px;line-height:1.6;margin-top:20px">Warm regards,<br><strong>${escapeHtml(signOff[0])}</strong><br>${escapeHtml(signOff[1])}<br><span style="color:#6b7a90">${escapeHtml(signOff[2])}</span></p>`,
   );
   return { subject: `Conditional Offer of Admission – ${letter.courseTitle} | MIATA (Ref. ${ref})`, text, html };
+}
+
+// ─── Online applications (website Apply Now form) ───────────────────────
+
+/** To the applicant, confirming their application was received. `application` is a stored row. */
+export function applicationReceivedEmail(application, { studyModeLabel, documentCount }) {
+  const rows = [
+    ['Reference number', application.reference_number],
+    ['Name', application.full_name],
+    ['Mode of study', studyModeLabel || '—'],
+    ['Documents received', String(documentCount)],
+  ];
+  const intro = documentCount
+    ? 'Thank you for applying to MIATA – Institute of Medical Imaging. We have received your application and your documents, and our admissions team will review them and contact you within 24 hours.'
+    : 'Thank you for applying to MIATA – Institute of Medical Imaging. We have received your application, and our admissions team will review it and contact you within 24 hours.';
+  const quote = `Please quote your reference number ${application.reference_number} whenever you contact us about your application.`;
+  const text = `Dear ${application.full_name},\n\n${intro}\n\nYour application\n${detailText(rows)}\n\n${quote}\n\nIf you have any questions, simply reply to this e-mail or write to info@miataedu.org.\n\nWarm regards,\nAdmissions Office\nMIATA – Institute of Medical Imaging`;
+  const html = layout(
+    'We have received your application',
+    `${paragraph(`Dear ${application.full_name},`)}
+     ${paragraph(intro)}
+     <div style="background:#f8f5ec;border-left:3px solid #c9a033;border-radius:8px;padding:8px 12px;margin:18px 0">${detailTable(rows)}</div>
+     ${paragraph(quote)}
+     ${paragraph('If you have any questions, simply reply to this e-mail or write to info@miataedu.org.')}
+     <p style="font-size:14px;line-height:1.6;margin-top:20px">Warm regards,<br><strong>Admissions Office</strong><br><span style="color:#6b7a90">MIATA – Institute of Medical Imaging</span></p>`,
+  );
+  return { subject: `Application received – ${application.reference_number} | MIATA`, text, html };
+}
+
+/** To the admissions team (ENQUIRY_NOTIFY_EMAIL): a new application is waiting for review. */
+export function applicationNotificationEmail(application, { studyModeLabel, documentCount }) {
+  const rows = [
+    ['Reference', application.reference_number],
+    ['Name', application.full_name],
+    ['Email', application.email],
+    ['Phone', application.phone],
+    ['Country', application.country],
+    ['Mode of study', studyModeLabel || '—'],
+    ['Agent', [application.agent_name, application.agent_contact].filter(Boolean).join(' · ') || '—'],
+    ['Documents', String(documentCount)],
+  ];
+  const link = `${env.frontendUrl}/admin/students?tab=applications`;
+  const text = `New online application ${application.reference_number}\n\n${detailText(rows)}\n\nReview it: ${link}`;
+  const statement = application.statement
+    ? `<p style="white-space:pre-wrap;font-size:14px;line-height:1.6;border-left:3px solid #c9a033;padding-left:12px">${escapeHtml(application.statement)}</p>`
+    : '';
+  const html = layout(
+    `New online application ${application.reference_number}`,
+    `${detailTable(rows)}
+     ${statement}
+     ${button(link, 'Review the application')}`,
+  );
+  return { subject: `New MIATA application from ${application.full_name} (${application.reference_number})`, text, html };
 }

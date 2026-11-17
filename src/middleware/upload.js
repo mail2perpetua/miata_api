@@ -11,6 +11,8 @@ const UPLOAD_KINDS = {
   attachment: { category: 'document', maxBytes: () => env.uploads.maxDocumentBytes },
   submission: { category: 'document', maxBytes: () => env.uploads.maxDocumentBytes },
   payment_proof: { category: 'proof', maxBytes: () => env.uploads.maxDocumentBytes },
+  // Public Apply Now form: at most 10 MB per document (lower if MAX_DOCUMENT_SIZE_MB is lower).
+  application_document: { category: 'application', maxBytes: () => Math.min(env.uploads.maxDocumentBytes, 10 * 1024 * 1024) },
 };
 
 // Control characters, quotes and slashes are replaced in stored display names.
@@ -70,6 +72,88 @@ export function uploadSingle(field, kind, { required = true } = {}) {
         next();
       } catch (e) {
         await discardUnpersistedUpload(req.file);
+        next(e);
+      }
+    });
+  };
+}
+
+const uploadedFiles = (req) => Object.values(req.files ?? {}).flat();
+
+/**
+ * Accept several named file fields at once: `fields` = [{ name, maxCount }]. Files go to UPLOAD_DIR/<kind dir>/<uuid>.<ext>
+ * with the same checks as uploadSingle (extension + declared MIME before writing, magic bytes after), and the whole
+ * request is refused when the files together exceed `maxTotalBytes`. req.files = { field: [file, …] }. Required fields
+ * are checked by the caller, after the text fields have been validated.
+ */
+export function uploadFields(fields, kind, { maxTotalBytes } = {}) {
+  const { category, maxBytes } = UPLOAD_KINDS[kind];
+  const subdir = STORAGE_DIRS[kind];
+  const multerUpload = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, path.join(env.uploads.dir, subdir)),
+      filename: (_req, file, cb) => cb(null, `${crypto.randomUUID()}.${extensionOf(file.originalname)}`),
+    }),
+    limits: { fileSize: maxBytes(), files: fields.reduce((n, f) => n + f.maxCount, 0), fields: 40, fieldSize: 64 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      if (isAllowedDeclaredType(category, file.originalname, file.mimetype)) return cb(null, true);
+      cb(
+        new AppError(
+          415,
+          'UNSUPPORTED_FILE_TYPE',
+          `"${safeOriginalName(file.originalname)}": allowed file types are ${allowedExtensions(category).join(', ')}`,
+        ),
+      );
+    },
+  }).fields(fields);
+  const discardAll = (req) => Promise.all(uploadedFiles(req).map((f) => discardUnpersistedUpload(f)));
+
+  return (req, res, next) => {
+    multerUpload(req, res, async (err) => {
+      try {
+        if (err) {
+          await discardAll(req);
+          if (err instanceof multer.MulterError) {
+            if (err.code === 'LIMIT_FILE_SIZE') {
+              return next(new AppError(413, 'FILE_TOO_LARGE', `Each file must be ${Math.round(maxBytes() / 1048576)} MB or smaller`));
+            }
+            if (err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT') {
+              const field = fields.find((f) => f.name === err.field);
+              return next(
+                badRequest(field ? `Upload at most ${field.maxCount} file(s) for this document` : 'Unexpected file field', {
+                  ...(err.field ? { [err.field]: field ? `At most ${field.maxCount} file(s)` : 'Not expected' } : {}),
+                }),
+              );
+            }
+            return next(badRequest(err.message));
+          }
+          return next(err);
+        }
+        const files = uploadedFiles(req);
+        if (maxTotalBytes && files.reduce((n, f) => n + f.size, 0) > maxTotalBytes) {
+          await discardAll(req);
+          return next(
+            new AppError(413, 'FILE_TOO_LARGE', `All documents together must be ${Math.round(maxTotalBytes / 1048576)} MB or smaller`),
+          );
+        }
+        for (const file of files) {
+          if (!(await hasValidSignature(category, file.originalname, file.path))) {
+            await discardAll(req);
+            return next(
+              new AppError(
+                415,
+                'UNSUPPORTED_FILE_TYPE',
+                `"${safeOriginalName(file.originalname)}": the file content does not match its file type`,
+              ),
+            );
+          }
+          file.storageKey = `${subdir}/${file.filename}`;
+          file.safeName = safeOriginalName(file.originalname);
+          file.canonicalMime = mimeFor(category, file.originalname);
+        }
+        next();
+      } catch (e) {
+        await discardAll(req);
         next(e);
       }
     });

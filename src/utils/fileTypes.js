@@ -48,10 +48,21 @@ const PROOF_TYPES = {
   pdf: DOCUMENT_TYPES.pdf,
 };
 
+// Online application documents (certificates, transcripts, passport, CV, letters): PDF, Word or a photo/scan.
+const APPLICATION_TYPES = {
+  pdf: DOCUMENT_TYPES.pdf,
+  doc: DOCUMENT_TYPES.doc,
+  docx: DOCUMENT_TYPES.docx,
+  jpg: DOCUMENT_TYPES.jpg,
+  jpeg: DOCUMENT_TYPES.jpeg,
+  png: DOCUMENT_TYPES.png,
+};
+
 export const FILE_CATEGORIES = {
   document: DOCUMENT_TYPES,
   video: VIDEO_TYPES,
   proof: PROOF_TYPES,
+  application: APPLICATION_TYPES,
 };
 
 export const extensionOf = (filename) => (filename.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();

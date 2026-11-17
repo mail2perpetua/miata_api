@@ -212,3 +212,58 @@ export async function setTemporaryPassword(role, userId, temporaryPassword, acto
   });
   return { updated: true };
 }
+
+// Records that keep an account from being deleted: they belong to other people's history (payments, marks, classes,
+// referrals). Such accounts are deactivated instead, which keeps the records and ends access.
+const DELETE_BLOCKERS = {
+  student: [
+    ['fee payment', 'SELECT count(*) FROM fee_payments p JOIN course_enrolments e ON e.id = p.enrolment_id WHERE e.student_id = $1'],
+    ['assignment submission', 'SELECT count(*) FROM assignment_submissions WHERE student_id = $1'],
+    ['completed course', `SELECT count(*) FROM course_enrolments WHERE student_id = $1 AND status = 'completed'`],
+    ['comment', 'SELECT count(*) FROM submission_comments WHERE author_id = $1'],
+  ],
+  professor: [
+    ['online class', 'SELECT count(*) FROM meetings WHERE professor_id = $1'],
+    ['assignment review', 'SELECT count(*) FROM assignment_reviews WHERE professor_id = $1'],
+    ['comment', 'SELECT count(*) FROM submission_comments WHERE author_id = $1'],
+  ],
+  agent: [['referred student', 'SELECT count(*) FROM agent_referrals WHERE agent_id = $1']],
+};
+const DELETE_ADVICE = {
+  student: 'Deactivate the account instead, so these records are kept.',
+  professor: 'Deactivate the account instead, so these records are kept.',
+  agent: 'Reassign their students (Agents → Referrals) first, or deactivate the account instead.',
+};
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`;
+
+/**
+ * Delete an account that has no history others rely on (see DELETE_BLOCKERS); otherwise 409 with what is in the way.
+ * A student's remaining enrolments (not completed, no payments) go with the account; profiles, batch places, teaching
+ * assignments, sessions and notifications are removed by the database (ON DELETE CASCADE).
+ */
+export async function deleteManagedAccount(role, userId, actor) {
+  await withTransaction(async (db) => {
+    const user = await findManaged(role, userId, db, { lock: true });
+    const blockers = [];
+    for (const [label, sql] of DELETE_BLOCKERS[role]) {
+      const { rows } = await db.query(sql, [userId]);
+      if (Number(rows[0].count)) blockers.push(plural(Number(rows[0].count), label));
+    }
+    if (blockers.length) {
+      throw conflict(`${user.full_name} cannot be deleted because they have ${blockers.join(', ')}. ${DELETE_ADVICE[role]}`, { blockers });
+    }
+    if (role === 'student') await db.query('DELETE FROM course_enrolments WHERE student_id = $1', [userId]);
+    await db.query('DELETE FROM users WHERE id = $1', [userId]);
+    await logActivity(
+      {
+        actorId: actor.id,
+        action: `${role}.deleted`,
+        entityType: 'user',
+        entityId: userId,
+        description: `${LABEL[role]} ${user.full_name} (${user.email}) deleted`,
+      },
+      db,
+    );
+  });
+  return { deleted: true };
+}

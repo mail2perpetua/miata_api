@@ -19,5 +19,6 @@ export const loginLimiter = limiter(15, 10, 'Too many login attempts. Please wai
 export const passwordResetLimiter = limiter(15, 5, 'Too many password reset requests. Please try again later.');
 export const registerLimiter = limiter(60, 10, 'Too many registrations from this network. Please try again later.');
 export const enquiryLimiter = limiter(10, 5, 'Too many enquiries submitted. Please try again in a few minutes.');
+export const applicationLimiter = limiter(60, 5, 'Too many applications from this network. Please try again later.');
 export const resetTokenLimiter = limiter(15, 20, 'Too many attempts. Please request a new reset link or try again later.');
 export const apiLimiter = limiter(15, 1000, 'Too many requests. Please slow down.');

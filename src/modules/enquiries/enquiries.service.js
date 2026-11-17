@@ -1,6 +1,7 @@
 import { env } from '../../config/env.js';
 import { withTransaction } from '../../config/db.js';
 import { notFound } from '../../utils/AppError.js';
+import { deleteStoredFile } from '../../services/storage.service.js';
 import { logger } from '../../utils/logger.js';
 import { logActivity } from '../../services/activity.service.js';
 import { sendEmail } from '../../services/email.service.js';
@@ -113,4 +114,47 @@ export async function retryNotification(id) {
   if (!enquiry) throw notFound('Enquiry');
   await deliverNotification(enquiry);
   return getEnquiry(id);
+}
+
+/** Admin correction of the enquirer's details (e.g. a mistyped e-mail before sending an offer letter). */
+export async function updateEnquiryDetails(id, data, actor) {
+  await withTransaction(async (db) => {
+    const updated = await repo.updateEnquiryDetails(id, data, db);
+    if (!updated) throw notFound('Enquiry');
+    await logActivity(
+      {
+        actorId: actor.id,
+        action: 'enquiry.updated',
+        entityType: 'enquiry',
+        entityId: id,
+        description: `Enquiry from ${updated.name} updated`,
+      },
+      db,
+    );
+  });
+  return getEnquiry(id);
+}
+
+/** Delete an enquiry with its notes and conditional offer letter (including the stored copy of a sent letter). */
+export async function deleteEnquiry(id, actor) {
+  const pdfKey = await withTransaction(async (db) => {
+    const enquiry = await repo.findEnquiry(id, db);
+    if (!enquiry) throw notFound('Enquiry');
+    const offer = await findOfferLetter(id, db);
+    await db.query('DELETE FROM enquiries WHERE id = $1', [id]);
+    await logActivity(
+      {
+        actorId: actor.id,
+        action: 'enquiry.deleted',
+        entityType: 'enquiry',
+        entityId: id,
+        description: `Enquiry from ${enquiry.name} (${enquiry.email}) deleted`,
+        metadata: offer ? { offerLetter: offer.reference_number } : {},
+      },
+      db,
+    );
+    return offer?.sent_pdf_key ?? null;
+  });
+  if (pdfKey) await deleteStoredFile(pdfKey);
+  return { deleted: true };
 }

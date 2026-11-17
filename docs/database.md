@@ -39,6 +39,8 @@ numbered file.
 | `015_course_timetable.sql` | Course timetables inside the course structure: `courses.academic_year` / `start_date` / `end_date` / `schedule_notes` and `lessons.week_number` (plus lecturer columns on modules, moved by 016). Drops the separate `timetables`, `timetable_streams` and `timetable_sessions` tables of the withdrawn `014_timetables.sql` (development databases only, never used by the application; the migration stops if any still holds rows) and removes that file's `schema_migrations` record |
 | `016_course_lecturers.sql` | `course_lecturers` (a course's lecturer allocations: name, optional professor account, allocation, day, times, session length) and `lessons.course_lecturer_id` (the lecturer of a weekly session). The lecturer columns 015 put on modules move here — one course lecturer per distinct name and course, scheduled lessons linked — and are dropped |
 | `017_module_status.sql` | `module_statuses`: how far the teaching of each module has got (`not_started` / `in_progress` / `completed`, with start and completion times), set by the professors who teach it |
+| `021_optional_application_fields.sql` | Apply Now form: `online_applications.study_mode` and `statement` become nullable. Only the name, e-mail, phone and country are mandatory, and documents are optional too |
+| `020_online_applications.sql` | Online applications from the website's Apply Now form: `online_applications` (applicant details, mode of study, statement, status `pending` / `approved` / `rejected`, the student created or linked on approval) and `application_documents` (each uploaded document → a `files` row of the new kind `application_document`), with `application_reference_seq` for `APP-<year>-<n>` reference numbers |
 | `019_enquiry_offer_letters.sql` | `enquiry_offer_letters` (one conditional offer letter per enquiry: the details printed on it, status `generated` / `sent`, the last e-mail outcome and the stored copy of the sent PDF) and `offer_letter_reference_seq` for the `MIATA-<year>-<n>` reference numbers |
 | `018_no_forced_first_login_reset.sql` | Clears the pending password resets of reason `account_created` / `admin_request`: first sign-in no longer forces a password change. Resets owed under the course-completion policy (`course_completed`) are kept |
 
@@ -170,6 +172,7 @@ assignments (course, module?, batch?) ─ 1:N ─ assignment_submissions (attemp
 assignments ─ N:M ─ students (selected students of a batch assignment) via assignment_students
 enquiries ─ 1:N ─ enquiry_notes
 enquiries ─ 1:1 ─ enquiry_offer_letters (course_id → courses)
+online_applications ─ 1:N ─ application_documents ─ 1:1 ─ files;  online_applications.student_id → users (on approval)
 app_settings (key → JSONB)
 ```
 
@@ -215,7 +218,7 @@ app_settings (key → JSONB)
 ### Files, videos, assignments
 | Table | Key columns | Notes |
 |---|---|---|
-| `files` | `storage_key` (unique path under `UPLOAD_DIR`), `original_name`, `mime_type` (canonical, not client-supplied), `size_bytes`, `kind` (`video`/`attachment`/`submission`/`payment_proof`), `uploaded_by` | Bytes live on disk; only metadata is stored here. |
+| `files` | `storage_key` (unique path under `UPLOAD_DIR`), `original_name`, `mime_type` (canonical, not client-supplied), `size_bytes`, `kind` (`video`/`attachment`/`submission`/`payment_proof`/`application_document`), `uploaded_by` | Bytes live on disk; only metadata is stored here. |
 | `videos` | `course_id`, `module_id?`, `lesson_id?`, `file_id`, `title`, `duration_seconds` (> 0), `position`, `is_published`, `is_required`, `published_at` | Module and lesson must belong to the course (checked in the service). |
 | `video_progress` | `video_id`, `student_id`, `watched_seconds`, `last_position`, `last_heartbeat_at`, `completed_at` | Watch time is credited from heartbeats, capped by real elapsed time. |
 | `assignments` | `course_id`, `module_id?`, `batch_id?` (RESTRICT), `title`, `instructions`, `due_at`, `is_required`, `is_published`, `attachment_file_id?`, `created_by` | Created by a professor teaching the course/module, or for one of their batches (admins only read them). `batch_id` null = course-wide: publishing assigns it to every enrolled student. Set = that batch only (or its students listed in `assignment_students`). Deleting is refused once submissions exist (`RESTRICT`). |
@@ -228,6 +231,8 @@ app_settings (key → JSONB)
 |---|---|---|
 | `enquiries` | `name`, `email`, `phone`, `subject`, `message`, `course_interest`, `source` (`website`/`admin`), `status` (`new`/`contacted`/`follow_up`/`converted`/`closed`), `follow_up_on`, `email_status` (`pending`/`sent`/`failed`/`skipped`), `email_error`, `ip_address` | The real email outcome is stored, never assumed. |
 | `enquiry_notes` | `enquiry_id`, `author_id`, `note` | Follow-up timeline. Status changes add a note automatically. |
+| `online_applications` | `reference_number` (UNIQUE, `APP-<year>-<n>`), `full_name`, `email`, `phone`, `country`, `agent_name?`, `agent_contact?`, `study_mode?` (`hybrid`/`on_shore`), `statement?`, `status` (`pending`/`approved`/`rejected`), `review_note`, `reviewed_by`, `reviewed_at` (set once reviewed), `student_id` (SET NULL), `terms_accepted_at`, `ip_address` | Website Apply Now form. Approving creates the student account (or links the student who already uses the e-mail) and keeps the application listed with its student. Not part of the seed. |
+| `application_documents` | `application_id` (CASCADE), `file_id` (UNIQUE, CASCADE), `category` (`degree_certificate`/`transcript`/`passport`/`cv`/`english_proficiency`/`reference_letter`/`work_experience`) | Stored under `UPLOAD_DIR/applications/`. Deleting an application deletes its files. |
 | `enquiry_offer_letters` | `enquiry_id` (UNIQUE), `reference_number` (UNIQUE, `MIATA-<year>-<n>` from `offer_letter_reference_seq`), `status` (`generated`/`sent`), `letter_date`, `student_name`, `address`, `country`, `course_id?`, `course_title`, `study_mode`, `start_date` < `end_date`, `currency`, `tuition_fee`, `deposit_amount` (≤ fee), `full_payment_discount` (< fee), `email_status` (`sending`/`sent`/`failed`/`skipped`), `email_error`, `sent_at`, `sent_to`, `sent_by`, `sent_count`, `sent_pdf_key` | Conditional offer letter of an enquiry; no row = *pending*. The details are captured when the admin generates it, so the PDF can be rendered again exactly. Changing a sent letter makes it `generated` until re-sent. `sent_pdf_key` (`offer-letters/<uuid>.pdf` under `UPLOAD_DIR`) is the exact PDF that was e-mailed. Not part of the seed. |
 | `notifications` | `user_id`, `type`, `title`, `body`, `link`, `read_at` | In-app notifications (bell). |
 | `activity_logs` | `actor_id`, `action` (e.g. `course.completed`), `entity_type`, `entity_id`, `description`, `metadata` JSONB, `ip_address` | Audit trail for every mutation and security event. |
@@ -237,7 +242,7 @@ app_settings (key → JSONB)
 ### Online classes
 | Table | Key columns | Notes |
 |---|---|---|
-| `meetings` | `batch_id` → batches (RESTRICT), `professor_id` (organiser), `title`, `description`, `platform` (`google_meet`/`zoom`, derived from the link), `meeting_url` (`https://`), `starts_at`, `duration_minutes` (15–480), `audience` (`batch`/`selected`), `status` (`scheduled`/`cancelled`), `cancel_reason`, `cancelled_at`, `revision` | Scheduled by one of the batch's professors. `revision` increases with every change students are told about and is part of each e-mail's dedupe key. Cancelled, never deleted. |
+| `meetings` | `batch_id` → batches (RESTRICT), `professor_id` (organiser), `title`, `description`, `platform` (`google_meet`/`zoom`/`teams`, derived from the link), `meeting_url` (`https://`), `starts_at`, `duration_minutes` (15–480), `audience` (`batch`/`selected`), `status` (`scheduled`/`cancelled`), `cancel_reason`, `cancelled_at`, `revision` | Scheduled by one of the batch's professors. `revision` increases with every change students are told about and is part of each e-mail's dedupe key. Cancelled, never deleted. |
 | `meeting_participants` | PK (`meeting_id`, `student_id`) | The students of a `selected` meeting (always students of its batch). |
 
 Who a meeting is for is never stored per student: `studentMeetingPredicate` (`src/repositories/scope.js`) — active student

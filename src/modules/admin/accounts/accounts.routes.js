@@ -4,7 +4,7 @@ import { accountController } from './accounts.controller.js';
 import * as s from './accounts.schemas.js';
 
 /**
- * Update / status / temporary-password routes, identical for students, professors and agents.
+ * Update / status / temporary-password / delete routes, identical for students, professors and agents.
  * Mounted as router.use('/students', accountRoutes('student')). Create, list and detail routes live
  * in each role module because they differ per role.
  */
@@ -19,5 +19,6 @@ export function accountRoutes(role) {
     ctrl.setTemporaryPassword,
   );
   router.post('/:userId/setup-email', validate({ params: s.userIdParams }), ctrl.sendSetupEmail);
+  router.delete('/:userId', validate({ params: s.userIdParams }), ctrl.remove);
   return router;
 }

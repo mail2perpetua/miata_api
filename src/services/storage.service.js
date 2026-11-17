@@ -14,6 +14,7 @@ export const STORAGE_DIRS = {
   submission: 'submissions',
   payment_proof: 'payment-proofs',
   offer_letter: 'offer-letters', // the exact PDF e-mailed with each conditional offer letter
+  application_document: 'applications', // documents uploaded with the website's Apply Now form
 };
 
 export async function ensureUploadDirs() {

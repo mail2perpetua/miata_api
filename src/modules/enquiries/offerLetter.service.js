@@ -13,6 +13,8 @@ import { deleteStoredFile, resolveStoragePath, STORAGE_DIRS } from '../../servic
 import * as enquiries from './enquiries.repository.js';
 import { INSTITUTION, OFFER_DEFAULTS } from './offerLetter.content.js';
 import { renderOfferLetterPdf } from './offerLetter.pdf.js';
+import { latestApplicationByEmail } from '../applications/applications.repository.js';
+import { STUDY_MODE_LABEL } from '../applications/applications.schemas.js';
 import * as repo from './offerLetter.repository.js';
 
 // Conditional offer letters (Admin → Enquiries). Lifecycle: pending (no row) → generated (details saved, PDF can be
@@ -94,11 +96,15 @@ function upcomingStart(course, todayIso) {
 
 /**
  * A first draft from everything MIATA already knows: the enquiry (name, course of interest), a student account with
- * the same e-mail (address, country, the course an agent applied for), the course catalogue (title, fee, duration,
- * start) and the fee settings (currency).
+ * the same e-mail (address, country, the course an agent applied for), an online application from that e-mail (country,
+ * mode of study), the course catalogue (title, fee, duration, start) and the fee settings (currency).
  */
 async function buildDraft(enquiry, courses) {
-  const [student, fees] = await Promise.all([repo.studentDetailsByEmail(enquiry.email), getFeeSettings()]);
+  const [student, application, fees] = await Promise.all([
+    repo.studentDetailsByEmail(enquiry.email),
+    latestApplicationByEmail(enquiry.email),
+    getFeeSettings(),
+  ]);
   const sources = ['enquiry'];
 
   const applied = student?.applied_course_id ? courses.find((c) => c.id === student.applied_course_id) : null;
@@ -108,6 +114,7 @@ async function buildDraft(enquiry, courses) {
 
   const address = [student?.address, student?.city].filter(Boolean).join('\n') || null;
   if (address || student?.country) sources.push('student profile');
+  if (application) sources.push('online application');
   if (course) sources.push('course catalogue');
 
   const startDate = upcomingStart(course, today());
@@ -123,10 +130,10 @@ async function buildDraft(enquiry, courses) {
     draft: {
       studentName: enquiry.name,
       address,
-      country: student?.country ?? null,
+      country: student?.country ?? application?.country ?? null,
       courseId: course?.id ?? null,
       courseTitle: course?.title ?? enquiry.course_interest ?? '',
-      studyMode: null,
+      studyMode: STUDY_MODE_LABEL[application?.study_mode] ?? null,
       startDate,
       endDate,
       currency: fees.currency,

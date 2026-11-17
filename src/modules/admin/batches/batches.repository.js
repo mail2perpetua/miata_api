@@ -166,6 +166,7 @@ export async function batchReferences(id, db) {
   const { rows } = await db.query(
     `SELECT (SELECT count(*) FROM batch_students WHERE batch_id = $1)::int AS students,
             (SELECT count(*) FROM assignments WHERE batch_id = $1)::int AS assignments,
+            (SELECT count(*) FROM meetings WHERE batch_id = $1)::int AS meetings,
             ((SELECT count(*) FROM module_batches WHERE batch_id = $1) + (SELECT count(*) FROM video_batches WHERE batch_id = $1))::int AS materials`,
     [id],
   );

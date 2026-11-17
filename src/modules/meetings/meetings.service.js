@@ -7,14 +7,26 @@ import { meetingEmail, meetingWhen } from '../../services/email.templates.js';
 import { notifyUsers } from '../../services/notification.service.js';
 import * as repo from './meetings.repository.js';
 
-// Online classes: a professor shares a Google Meet / Zoom link with one of their batches (every student of the
+// Online classes: a professor shares a Google Meet / Zoom / Microsoft Teams link with one of their batches (every student of the
 // batch) or with selected students of that batch. Students are told by e-mail and in-app when a class is scheduled,
 // changed or cancelled — each person once per change (email_deliveries dedupe keys include the meeting revision).
 
 const invalid = (field, message) => new AppError(422, 'VALIDATION_ERROR', message, { [field]: message });
 const STUDENT_LINK = '/student/meetings';
 
-/** Google Meet or Zoom from the link; null when the link is neither (or not https). */
+// The meeting services a link may point to: [platform, hosts matched exactly, domains matched with any subdomain].
+// Mirrored by linkPlatform in miata_web/src/features/shared/meetings.js.
+const PLATFORM_HOSTS = [
+  ['google_meet', ['meet.google.com'], []],
+  ['zoom', [], ['zoom.us', 'zoom.com', 'zoomgov.com']], // incl. company vanity hosts (acme.zoom.us) and ZoomGov
+  // Work/school, personal (Teams free) and Microsoft's newer cloud.microsoft host; *.teams.microsoft.us is US Government.
+  ['teams', ['teams.microsoft.com', 'teams.live.com', 'teams.cloud.microsoft'], ['teams.microsoft.us']],
+];
+
+/** A link pasted without its scheme ("teams.live.com/meet/…") is read as https; anything else is left as typed. */
+export const normalizeMeetingUrl = (url) => (/^[a-z][a-z\d+.-]*:/i.test(url) ? url : `https://${url.replace(/^\/+/, '')}`);
+
+/** google_meet, zoom or teams from the link; null when it is none of them (or not https). */
 export function meetingPlatform(url) {
   let parsed;
   try {
@@ -24,9 +36,10 @@ export function meetingPlatform(url) {
   }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.pathname.length < 2) return null;
   const host = parsed.hostname.toLowerCase();
-  if (host === 'meet.google.com') return 'google_meet';
-  if (host === 'zoom.us' || host.endsWith('.zoom.us')) return 'zoom';
-  return null;
+  const match = PLATFORM_HOSTS.find(
+    ([, hosts, domains]) => hosts.includes(host) || domains.some((d) => host === d || host.endsWith(`.${d}`)),
+  );
+  return match ? match[0] : null;
 }
 
 async function assertBatch(professorId, { batchId, audience, studentIds }, db) {

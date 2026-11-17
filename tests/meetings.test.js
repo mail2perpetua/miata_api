@@ -7,6 +7,7 @@ await startSmtpSink();
 // Loaded only now, so config/env.js sees the SMTP sink.
 const { pool } = await import('../src/config/db.js');
 const { api, closeDatabase, login, resetDatabase, userWithToken } = await import('./helpers.js');
+const { meetingPlatform, normalizeMeetingUrl } = await import('../src/modules/meetings/meetings.service.js');
 
 let admin, prof, otherProf, s1, s2, s3, outsider, inactive, batchA, batchB;
 
@@ -317,5 +318,52 @@ describe('scheduling online classes', () => {
     assert.equal((await api().post('/api/admin/meetings').set(admin.auth).send(meetingBody())).status, 404);
     assert.equal((await api().get('/api/admin/meetings').set(prof.auth)).status, 403);
     assert.equal((await api().get('/api/student/meetings').set(prof.auth)).status, 403);
+  });
+});
+
+describe('meeting links', () => {
+  it('recognises Google Meet, Zoom and Microsoft Teams links, and nothing else', () => {
+    const cases = {
+      'https://meet.google.com/abc-defg-hij': 'google_meet',
+      'https://zoom.us/j/81234567890': 'zoom',
+      'https://us02web.zoom.us/j/81234567890?pwd=abc': 'zoom',
+      'https://acme.zoom.com/j/81234567890': 'zoom',
+      'https://zoomgov.com/j/1610000000': 'zoom',
+      'https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%22Tid%22%3a%22x%22%7d': 'teams',
+      'https://teams.microsoft.com/meet/38228886453881?p=AbCdEf': 'teams',
+      'https://teams.live.com/meet/9382888645388?p=mrmk9': 'teams',
+      'https://teams.cloud.microsoft/meet/38228886453881?p=AbCdEf': 'teams',
+      'https://gov.teams.microsoft.us/l/meetup-join/19%3ameeting_abc%40thread.v2/0': 'teams',
+      'https://TEAMS.Microsoft.com/l/meetup-join/x': 'teams',
+      'http://teams.microsoft.com/l/meetup-join/x': null,
+      'https://teams.microsoft.com/': null,
+      'https://teams.microsoft.com.example.com/l/meetup-join/x': null,
+      'https://myteams.live.com/meet/1': null,
+      'https://notzoom.us/j/1': null,
+      'https://user:pw@teams.live.com/meet/1': null,
+      'https://example.com/meeting': null,
+    };
+    for (const [url, platform] of Object.entries(cases)) assert.equal(meetingPlatform(url), platform, url);
+  });
+
+  it('reads a link pasted without https:// as https, and leaves other schemes alone', () => {
+    assert.equal(normalizeMeetingUrl('teams.live.com/meet/9382888645388?p=mrmk9'), 'https://teams.live.com/meet/9382888645388?p=mrmk9');
+    assert.equal(normalizeMeetingUrl('//meet.google.com/abc-defg-hij'), 'https://meet.google.com/abc-defg-hij');
+    assert.equal(normalizeMeetingUrl('https://zoom.us/j/1'), 'https://zoom.us/j/1');
+    assert.equal(normalizeMeetingUrl('http://zoom.us/j/1'), 'http://zoom.us/j/1');
+    assert.equal(normalizeMeetingUrl('javascript:alert(1)'), 'javascript:alert(1)');
+  });
+
+  it('schedules a Microsoft Teams class and tells students to join on Teams', async () => {
+    const link = 'https://teams.live.com/meet/9382888645388?p=mrmk9';
+    const before = inbox.length;
+    const res = await schedule(prof, { title: 'Teams Q&A', meetingUrl: '  teams.live.com/meet/9382888645388?p=mrmk9  ' });
+    assert.equal(res.status, 201);
+    assert.equal(res.body.data.platform, 'teams');
+    assert.equal(res.body.data.meetingUrl, link, 'stored with https://');
+    await settle();
+    const mail = inbox.slice(before);
+    assert.equal(mail.length, 2);
+    for (const m of mail) assert.ok(m.text.includes(`Join on Microsoft Teams: ${link}`));
   });
 });

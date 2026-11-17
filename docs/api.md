@@ -17,7 +17,7 @@ All 162 routes are listed below, grouped by area. Request and response bodies ar
 | Status codes | `200` OK · `201` created · `400` bad request · `401` not authenticated (`TOKEN_EXPIRED`, `SESSION_REVOKED`, `PASSWORD_RESET_REQUIRED`, `ACCOUNT_DISABLED`, `INVALID_CREDENTIALS` …) · `403` wrong role (`FORBIDDEN`) or wrong login portal (`ROLE_MISMATCH`) · `404` not found *or outside your scope* · `409` conflict · `413` file too large · `415` file type not allowed · `422` validation · `429` rate limited · `500` generic error (details are only logged on the server). |
 | Scoping | Agents, professors and students only ever see their own scope. Out-of-scope records return **404**, so their existence is not revealed. |
 
-Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · reset-password 20 / 15 min · register 10 / hour · public enquiries 5 / 10 min · whole API 1000 / 15 min.
+Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · reset-password 20 / 15 min · register 10 / hour · public enquiries 5 / 10 min · online applications 5 / hour · whole API 1000 / 15 min.
 
 ---
 
@@ -38,6 +38,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `GET /auth/session` | — | Lightweight heartbeat (the dashboards poll it every 60 s). |
 | `POST /auth/password` | `{ currentPassword, newPassword }` | Change password while signed in. Ends all other sessions and returns a fresh session for this device (a "remember me" session stays persistent). |
 | `POST /enquiries` | `{ name, email, phone?, subject?, message, courseInterest? }` | Website contact form. Stores the enquiry, notifies admins in-app, then attempts the notification email. (201) |
+| `POST /applications` | multipart: `fullName, email, phone, country, agentName?, agentContact?, studyMode? (hybrid\|on_shore), statement? (≤ 5000), acceptTerms=true` + optional files `degreeCertificates` (0–2), `transcripts` (0–6), `passport` (0–2), `cv` (0–1), `englishProficiency` (0–2), `referenceLetters` (0–4), `workExperience` (0–5) | Website Apply Now form. Each file PDF, DOC/DOCX, JPG or PNG (extension, MIME type and content checked), ≤ 10 MB, ≤ 60 MB together. Stores the application and documents, notifies admins in-app, then e-mails an acknowledgement to the applicant and a notification to `ENQUIRY_NOTIFY_EMAIL`. Returns `{ id, referenceNumber (APP-<year>-<n>), message }` (201). Only the name, e-mail, phone and country are mandatory. |
 
 ## Any signed-in user — `/api/profile`, `/api/notifications`, `/api/media`
 
@@ -71,6 +72,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `POST /admin/courses` · `PUT /admin/courses/:courseId` | `{ code, title, description?, category?, durationValue?, durationUnit? (days\|weeks\|months\|years), feeAmount? (≥ 0, 2 decimals), isActive, academicYear? (e.g. 2026–2027), startDate?, endDate? (YYYY-MM-DD, not before the start; week 1 begins on the start date), scheduleNotes? }`. The fee is copied to each new enrolment; existing enrolments keep theirs. Dates ending before a scheduled topic's week are refused (`422`). |
 | `GET /admin/courses/:courseId` | Course, counts, ordered modules with lessons (each with `weekNumber`, `courseLecturerId` and `lecturerName` for a scheduled session), module professors, the batches each module is restricted to (`batches`, empty = every batch) and each module's teaching status as its professors set it (`teachingStatus`, `teachingStartedAt`, `teachingCompletedAt`, `teachingUpdatedAt`, `teachingUpdatedBy` — see `PUT /professor/modules/:moduleId/status`), course professors, `batches` taking the course, and `lecturers` (as below) |
 | `PATCH /admin/courses/:courseId/status` | `{ isActive }` |
+| `DELETE /admin/courses/:courseId` | Only a course nobody has used: `409` (with `details.blockers`) while it has enrolments, videos or assignments — deactivate it instead. Its modules, lessons, timetable, lecturers and teaching assignments are deleted with it. |
 | `GET /admin/courses/:courseId/students` | Enrolled students with progress. `search, status (active\|suspended\|completed)` |
 | `POST /admin/courses/:courseId/modules` · `PUT /admin/modules/:moduleId` | `{ title, description? }` |
 | `DELETE /admin/modules/:moduleId` | Deletes its lessons. Videos and assignments stay on the course. |
@@ -104,7 +106,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `POST /admin/batches` | `{ code, name, description?, startDate?, endDate? (YYYY-MM-DD, not before start), isActive, courseIds?, professorIds? }`. Codes are upper-cased (`409` when taken). Courses must be active. |
 | `GET /admin/batches/:batchId` | Batch, counts, progress, `courses` (enrolled / completed students of the batch) and `professors` |
 | `PUT /admin/batches/:batchId` · `PATCH /admin/batches/:batchId/status` | Batch fields · `{ isActive }`. An inactive batch keeps its students and history but takes no new students, courses or batch assignments (`422`). |
-| `DELETE /admin/batches/:batchId` | Only an empty batch: `409` while it has students, assignments or restricted material (deactivate it instead) |
+| `DELETE /admin/batches/:batchId` | Only an empty batch: `409` while it has students, assignments, online classes or restricted material (deactivate it instead) |
 | `GET /admin/batches/:batchId/students` | Students with per-course `courses[].progress`, `averagePercent` and assignment tracking (`assignmentsTotal, assignmentsSubmitted, assignmentsPendingReview, assignmentsRework, assignmentsCompleted, assignmentsOverdue`). `search, sort (full_name\|added_at\|student_code)` |
 | `POST /admin/batches/:batchId/students` | `{ studentIds: [] }`: adds them, moving students from their current batch (one batch per student), and enrols them in the batch's active courses. Returns `{ added, moved, alreadyInBatch, enrolled }`. |
 | `DELETE /admin/batches/:batchId/students/:studentId` | Leaves the batch; enrolments, submissions and progress are kept |
@@ -127,6 +129,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `GET /admin/agents/:userId` | Profile, referral code + link, counts, 12-month trend, referrals by course |
 | `PUT /admin/{role}s/:userId` | Identity and profile fields |
 | `PATCH /admin/{role}s/:userId/status` | `{ isActive }`. Deactivation ends sessions immediately. Reactivating a student whose access has ended keeps them active until a later course end date passes. |
+| `DELETE /admin/{role}s/:userId` | Delete the account. `409` with the reason (`details.blockers`) while records others rely on exist — students: fee payments, submissions, completed courses, comments; professors: online classes, reviews, comments; agents: referred students — deactivate it instead. A student's other enrolments go with the account; profiles, batch places, teaching assignments, sessions and notifications are removed by the database. |
 | `POST /admin/{role}s/:userId/temporary-password` | `{ temporaryPassword }`: ends their sessions; they sign in with it directly (no forced change) |
 | `PUT /admin/students/:userId/referral` | `{ agentId \| null }`: attribute, reassign or remove (logged with the previous agent) |
 | `PUT /admin/students/:userId/batch` | `{ batchId \| null }`: add to a batch (moving from the current one, enrolling in its courses) or take out of it (logged) |
@@ -185,6 +188,8 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `PATCH /admin/enquiries/:enquiryId` | `{ status?, followUpOn? }`. A status change adds a timeline note. |
 | `POST /admin/enquiries/:enquiryId/notes` | `{ note }` |
 | `POST /admin/enquiries/:enquiryId/notify` | Retry the notification email |
+| `PUT /admin/enquiries/:enquiryId` | `{ name, email, phone?, subject?, message, courseInterest? }`: correct the enquirer's details (status and notes are unchanged) |
+| `DELETE /admin/enquiries/:enquiryId` | Delete the enquiry with its notes and conditional offer letter (and the stored copy of a sent letter) |
 | `GET /admin/enquiries/:enquiryId/offer-letter` | Conditional offer letter: `offerLetter` (stored letter or `null`), `draft` (the saved details, or a first draft prefilled from the enquiry, a student account with the same e-mail — profile address / country, agent-applied course — the course catalogue and the fee currency), `prefilledFrom`, `courses` (active, with fee, duration, start and next batch start), `email { to, configured, subject, fileName }` |
 | `PUT /admin/enquiries/:enquiryId/offer-letter` | `{ studentName, address? (≤ 6 lines), country?, courseId?, courseTitle, studyMode?, startDate, endDate (> start), currency, tuitionFee (> 0), depositAmount (> 0, ≤ fee), fullPaymentDiscount (< fee) }`. Generates (first time: reference `MIATA-<year>-<n>`) or updates the letter, dated today; status `generated`. A sent letter that is changed goes back to `generated`. Adds a timeline note. 409 while a send is in flight. |
 | `GET /admin/enquiries/:enquiryId/offer-letter/pdf` | The letter as an A4 PDF (`?download=1` for an attachment). While `sent`, the stored copy of exactly what was e-mailed. |
@@ -193,6 +198,19 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `PUT /admin/settings/fees` | `{ currency (3 letters, e.g. AUD), paymentInstructions? (≤ 2000) }`: the currency of every fee and payment, and the transfer details students see |
 | `PUT /admin/settings/completion-policy` | `{ requireAllVideos, requireAllAssignments, videoWatchThreshold (50–100), logoutOnCompletion, passwordResetOnCompletion (next_login\|email_link\|none) }`. At least one requirement must be on. |
 | `GET /admin/activity` | Audit log. `search, action (prefix, e.g. course.), actorId, entityType, entityId` |
+
+**Online applications** (Students → Online Applications: the website's Apply Now form)
+
+| Method & path | Body / query |
+|---|---|
+| `GET /admin/applications` | `status (pending\|approved\|rejected), studyMode (hybrid\|on_shore), search, sort (created_at\|full_name\|status)`, with `documentCount` and the approved applicant's `studentId` / `studentCode` |
+| `GET /admin/applications/counts` | Count per status |
+| `GET /admin/applications/:applicationId` | All details, `studyModeLabel`, `documents [{ id, category, originalName, mimeType, sizeBytes }]`, `existingAccount` (an account already using the e-mail: approving links a student; another role blocks approval), `matchedAgent` (an agent account matching the agent named on the form), `emailConfigured`, review (`reviewNote`, `reviewedByName`, `reviewedAt`) |
+| `GET /admin/applications/:applicationId/documents/:documentId` | The file, inline (`?download=1` for an attachment) |
+| `PUT /admin/applications/:applicationId` | The applicant fields (as the form, without files). `409` once approved — edit the student instead. |
+| `POST /admin/applications/:applicationId/approve` | `{ courseIds?, batchId?, agentId?, temporaryPassword?, note? }`. Creates the student account as `POST /admin/students` does (welcome e-mail; `temporaryPassword` required without SMTP) and marks the application approved with its `studentId`; returns the application with `welcomeEmail`. When a student already uses the e-mail, the application is linked to them instead (`linkedExistingStudent: true`). `409` when already approved or the e-mail belongs to another role. |
+| `POST /admin/applications/:applicationId/reject` | `{ note? }` (not sent to the applicant). A rejected application can still be approved. |
+| `DELETE /admin/applications/:applicationId` | Deletes the application and its documents; an approved applicant's student account is kept |
 
 **Online classes** (read-only monitoring: professors schedule them — see the Professor section)
 
@@ -237,7 +255,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `POST /professor/submissions/:submissionId/comments` | `{ body }` |
 | `POST /professor/submissions/:submissionId/review` | `{ decision: completed\|rework, feedback? }` (feedback required for rework). Latest attempt only, once. Returns `{ submission, courseCompleted }`. A "completed" decision may complete the student's course. |
 | `GET /professor/meetings` · `GET /professor/meetings/:meetingId` | Online classes the professor organised. `when (upcoming\|past\|cancelled), batchId, search, sort`. The detail lists `recipients[]` with their e-mail status (no addresses). |
-| `POST /professor/meetings` · `PUT /professor/meetings/:meetingId` | `{ batchId, title, description?, meetingUrl, startsAt (ISO), durationMinutes (15–480, default 60), audience: batch\|selected, studentIds? }`. Only batches the professor is assigned to; `meetingUrl` must be an `https` Google Meet (`meet.google.com`) or Zoom (`*.zoom.us`) link; `startsAt` in the future (when it changes); `selected` students must belong to the batch. Returns the meeting with `notified { scheduled, updated, cancelled }` (students e-mailed) and, on `PUT`, `unchanged`. See *Online classes* below. `409` once cancelled. |
+| `POST /professor/meetings` · `PUT /professor/meetings/:meetingId` | `{ batchId, title, description?, meetingUrl, startsAt (ISO), durationMinutes (15–480, default 60), audience: batch\|selected, studentIds? }`. Only batches the professor is assigned to; `meetingUrl` must be an `https` Google Meet (`meet.google.com`), Zoom (`*.zoom.us`, `*.zoom.com`, `*.zoomgov.com`) or Microsoft Teams (`teams.microsoft.com`, `teams.live.com`, `teams.cloud.microsoft`, `*.teams.microsoft.us`) link (a link pasted without `https://` is read as `https`); `startsAt` in the future (when it changes); `selected` students must belong to the batch. Returns the meeting with `notified { scheduled, updated, cancelled }` (students e-mailed) and, on `PUT`, `unchanged`. See *Online classes* below. `409` once cancelled. |
 | `POST /professor/meetings/:meetingId/cancel` | `{ reason? }` — the audience is e-mailed (reason included, link withheld). `409` if already cancelled or over. |
 | `POST /professor/meetings/:meetingId/resend` | Retries e-mails that failed or were skipped. Returns `{ retried, sent, failed, skipped, meeting }`. |
 | `GET /professor/meetings/batches/:batchId/students` | The batch's active students (to choose "selected students"). `404` outside the professor's batches. |

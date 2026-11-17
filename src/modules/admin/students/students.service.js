@@ -74,28 +74,34 @@ async function findActiveAgent(agentId, db) {
 }
 
 export async function createStudent(data, actor) {
-  const student = await createManagedAccount('student', data, actor, async (user, db) => {
-    if (data.agentId) {
-      const agent = await findActiveAgent(data.agentId, db);
-      await db.query(
-        `INSERT INTO agent_referrals (agent_id, student_id, referral_code, source, created_by) VALUES ($1, $2, $3, 'admin', $4)`,
-        [agent.id, user.id, agent.referral_code, actor.id],
-      );
-      await notifyUsers(
-        [agent.id],
-        {
-          type: 'referral_registered',
-          title: `New referral: ${user.full_name}`,
-          body: 'Added by an administrator.',
-          link: '/agent/students',
-        },
-        db,
-      );
-    }
-    if (data.courseIds.length) await enrolWithin(db, { courseIds: data.courseIds, studentIds: [user.id] }, actor);
-    if (data.batchId) await addStudentsWithin(db, data.batchId, [user.id], actor);
-  });
+  const student = await createManagedAccount('student', data, actor, (user, db) => setUpNewStudent(user, data, actor, db));
   return { ...(await getStudent(student.id)), welcomeEmail: student.welcomeEmail };
+}
+
+/**
+ * What a new student gets inside their account's creation transaction: the referring agent (`agentId`), enrolments
+ * (`courseIds`) and batch (`batchId`). Shared by "Add student" and approving an online application.
+ */
+export async function setUpNewStudent(user, data, actor, db) {
+  if (data.agentId) {
+    const agent = await findActiveAgent(data.agentId, db);
+    await db.query(
+      `INSERT INTO agent_referrals (agent_id, student_id, referral_code, source, created_by) VALUES ($1, $2, $3, 'admin', $4)`,
+      [agent.id, user.id, agent.referral_code, actor.id],
+    );
+    await notifyUsers(
+      [agent.id],
+      {
+        type: 'referral_registered',
+        title: `New referral: ${user.full_name}`,
+        body: 'Added by an administrator.',
+        link: '/agent/students',
+      },
+      db,
+    );
+  }
+  if (data.courseIds?.length) await enrolWithin(db, { courseIds: data.courseIds, studentIds: [user.id] }, actor);
+  if (data.batchId) await addStudentsWithin(db, data.batchId, [user.id], actor);
 }
 
 /**

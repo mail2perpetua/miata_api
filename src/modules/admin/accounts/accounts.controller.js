@@ -15,4 +15,7 @@ export const accountController = (role) => ({
   async sendSetupEmail(req, res) {
     send(res, await service.sendAccountSetupEmail(role, req.valid.params.userId, req.user));
   },
+  async remove(req, res) {
+    send(res, await service.deleteManagedAccount(role, req.valid.params.userId, req.user));
+  },
 });

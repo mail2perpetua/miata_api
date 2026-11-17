@@ -16,6 +16,7 @@ export function notFoundHandler(req, res) {
 export async function errorHandler(err, req, res, _next) {
   // An upload that reached the handler but was never recorded must not linger on disk.
   await discardUnpersistedUpload(req.file);
+  for (const file of Object.values(req.files ?? {}).flat()) await discardUnpersistedUpload(file);
 
   if (res.headersSent) return;
 

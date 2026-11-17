@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { validate } from '../../middleware/validate.js';
 import { id, listQuery, optionalText, requiredText } from '../../validators/common.js';
 import * as ctrl from './meetings.controller.js';
-import { meetingPlatform } from './meetings.service.js';
+import { meetingPlatform, normalizeMeetingUrl } from './meetings.service.js';
 
 // Online classes. Each router is mounted inside its role namespace (behind authenticate + authorize):
 //   /api/professor — organisers manage their own meetings
@@ -22,8 +22,13 @@ const meetingSchema = z
       .string({ error: 'Meeting link is required' })
       .trim()
       .min(1, 'Meeting link is required')
-      .max(500)
-      .refine((v) => meetingPlatform(v), 'Use a Google Meet (https://meet.google.com/…) or Zoom (https://zoom.us/j/…) link'),
+      // Teams join links carry their meeting context in the query string and can run to several hundred characters.
+      .max(2000)
+      .transform(normalizeMeetingUrl)
+      .refine(
+        (v) => meetingPlatform(v),
+        'Use a Google Meet (meet.google.com/…), Zoom (zoom.us/j/…) or Microsoft Teams (teams.microsoft.com/… or teams.live.com/…) link',
+      ),
     startsAt: z.iso.datetime({ offset: true, error: 'Choose the date and time of the class' }),
     durationMinutes: z.coerce.number().int().min(15, 'At least 15 minutes').max(480, 'At most 8 hours').default(60),
     audience: z.enum(['batch', 'selected']).default('batch'),
