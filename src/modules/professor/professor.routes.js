@@ -5,6 +5,7 @@ import { validate } from '../../middleware/validate.js';
 import { MODULE_STATUSES } from '../../repositories/moduleStatus.repository.js';
 import { boolish, id, idList, isoDateTime, listQuery, optionalId, optionalText, requiredText } from '../../validators/common.js';
 import { professorMeetingRoutes } from '../meetings/meetings.routes.js';
+import { professorWorksheetRoutes } from '../worksheets/worksheets.routes.js';
 import * as ctrl from './professor.controller.js';
 
 // Mounted at /api/professor behind authenticate + authorize('professor').
@@ -92,5 +93,6 @@ router.post(
 );
 router.post('/submissions/:submissionId/review', validate({ params: submissionParams, body: reviewSchema }), ctrl.review);
 router.use(professorMeetingRoutes);
+router.use(professorWorksheetRoutes);
 
 export default router;

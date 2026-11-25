@@ -116,6 +116,7 @@ export async function deleteBatch(id, actor) {
     const refs = await repo.batchReferences(id, db);
     if (refs.students) throw conflict('Remove the students from this batch first, or deactivate it instead.');
     if (refs.assignments) throw conflict('This batch has assignments, which are part of student records. Deactivate it instead.');
+    if (refs.worksheets) throw conflict('This batch has practical worksheets, which are part of student records. Deactivate it instead.');
     if (refs.materials) throw conflict('Some modules or videos are restricted to this batch. Change their availability first.');
     if (refs.meetings) throw conflict('This batch has online classes, which are part of its records. Deactivate it instead.');
     await repo.deleteBatch(id, db);

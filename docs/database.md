@@ -39,6 +39,7 @@ numbered file.
 | `015_course_timetable.sql` | Course timetables inside the course structure: `courses.academic_year` / `start_date` / `end_date` / `schedule_notes` and `lessons.week_number` (plus lecturer columns on modules, moved by 016). Drops the separate `timetables`, `timetable_streams` and `timetable_sessions` tables of the withdrawn `014_timetables.sql` (development databases only, never used by the application; the migration stops if any still holds rows) and removes that file's `schema_migrations` record |
 | `016_course_lecturers.sql` | `course_lecturers` (a course's lecturer allocations: name, optional professor account, allocation, day, times, session length) and `lessons.course_lecturer_id` (the lecturer of a weekly session). The lecturer columns 015 put on modules move here — one course lecturer per distinct name and course, scheduled lessons linked — and are dropped |
 | `017_module_status.sql` | `module_statuses`: how far the teaching of each module has got (`not_started` / `in_progress` / `completed`, with start and completion times), set by the professors who teach it |
+| `023_practical_worksheets.sql` | Practical worksheets (clinical training logbooks): `practical_worksheets` (course, module?, batch?, brief, due date, template file, draft/published), `worksheet_students` (selected students of a batch worksheet), `worksheet_submissions` (one logbook per student and worksheet: placement details, status, completed file, sign-off), `worksheet_entries` (the Clinical Scan Log rows) and `worksheet_reviews` (each decision with its feedback and verified totals); the `worksheet_assigned_to` audience function and a trigger that only allows the logbook lifecycle (see *Practical worksheets*) |
 | `021_optional_application_fields.sql` | Apply Now form: `online_applications.study_mode` and `statement` become nullable. Only the name, e-mail, phone and country are mandatory, and documents are optional too |
 | `020_online_applications.sql` | Online applications from the website's Apply Now form: `online_applications` (applicant details, mode of study, statement, status `pending` / `approved` / `rejected`, the student created or linked on approval) and `application_documents` (each uploaded document → a `files` row of the new kind `application_document`), with `application_reference_seq` for `APP-<year>-<n>` reference numbers |
 | `019_enquiry_offer_letters.sql` | `enquiry_offer_letters` (one conditional offer letter per enquiry: the details printed on it, status `generated` / `sent`, the last e-mail outcome and the stored copy of the sent PDF) and `offer_letter_reference_seq` for the `MIATA-<year>-<n>` reference numbers |
@@ -164,12 +165,16 @@ modules / videos ─ N:M ─ batches via module_batches / video_batches  (no row
 course_enrolments ─ 1:N ─ fee_payments (proof_file_id → files)   [RESTRICT: an enrolment with payments cannot be deleted]
 
 files (metadata of stored bytes) ◄─ videos.file_id, assignments.attachment_file_id, assignment_submissions.file_id,
-                                    fee_payments.proof_file_id
+                                    fee_payments.proof_file_id, practical_worksheets.template_file_id,
+                                    worksheet_submissions.file_id
 
 videos (course, module?, lesson?) ─ 1:N ─ video_progress (per student) [UNIQUE (video_id, student_id)]
 assignments (course, module?, batch?) ─ 1:N ─ assignment_submissions (attempts) ─┬─ 1:N ─ assignment_reviews
                                                                                 └─ 1:N ─ submission_comments
 assignments ─ N:M ─ students (selected students of a batch assignment) via assignment_students
+practical_worksheets (course, module?, batch?) ─ 1:N ─ worksheet_submissions (one logbook per student) ─┬─ 1:N ─ worksheet_entries
+                                                                                                   └─ 1:N ─ worksheet_reviews
+practical_worksheets ─ N:M ─ students (selected students of a batch worksheet) via worksheet_students
 enquiries ─ 1:N ─ enquiry_notes
 enquiries ─ 1:1 ─ enquiry_offer_letters (course_id → courses)
 online_applications ─ 1:N ─ application_documents ─ 1:1 ─ files;  online_applications.student_id → users (on approval)
@@ -239,6 +244,15 @@ app_settings (key → JSONB)
 | `email_deliveries` | `dedupe_key` (UNIQUE), `kind` (`account_created`/`account_setup`/`meeting_scheduled`/`meeting_updated`/`meeting_cancelled`), `user_id`, `meeting_id?`, `recipient`, `subject`, `status` (`pending`/`sent`/`failed`/`skipped`), `error`, `attempts`, `sent_at` | One row per e-mail to one person, written in the transaction that causes it and sent after commit; the real outcome is stored. The unique `dedupe_key` (e.g. `meeting:12:r2:meeting_updated:user:7`) makes a duplicate notification impossible. Failed / skipped rows can be retried (`claimForRetry`). |
 | `app_settings` | `key` PK, `value` JSONB, `updated_by` | `completion_policy`: `requireAllVideos`, `requireAllAssignments`, `videoWatchThreshold`, `logoutOnCompletion`, `passwordResetOnCompletion`. `fee_settings`: `currency` (ISO code, default `AUD`), `paymentInstructions` (shown to students). |
 
+### Practical worksheets (migration 023)
+| Table | Key columns | Notes |
+|---|---|---|
+| `practical_worksheets` | `course_id` (RESTRICT), `module_id?` (SET NULL), `batch_id?` (RESTRICT), `title`, `instructions`, `due_at`, `is_published`, `template_file_id?` → files (SET NULL), `created_by` | A clinical training logbook or practical worksheet. Created by a professor within their scope (the assignment rules) or by an admin anywhere. Same audience as assignments: `batch_id` null = course-wide; set = that batch, or its students listed in `worksheet_students`. The template is the blank worksheet students download. Deleting is refused once any student has a logbook for it. |
+| `worksheet_students` | `worksheet_id` (CASCADE), `student_id` (CASCADE) | Selected students of a batch worksheet (no rows = the whole batch). |
+| `worksheet_submissions` | `worksheet_id` (RESTRICT), `student_id` (RESTRICT), `status` (`draft`/`submitted`/`in_review`/`rework`/`completed`), `training_site`, `training_start`, `training_end`, `clinical_supervisor`, `modality`, `notes`, `file_id?` → files (RESTRICT, UNIQUE), `submitted_at`, `submit_count`, `reviewed_at`, `reviewed_by`, `supervisor_designation` | The student's logbook: **one per worksheet and student** (`UNIQUE`), created as a draft on the first save. `CHECK`: a draft has never been submitted (`submit_count = 0`), anything else has; completed and rework have `reviewed_at`; the training period does not end before it starts. A **trigger** allows only `draft / rework → submitted → in_review → completed / rework` and `completed → rework` (reopened). |
+| `worksheet_entries` | `submission_id` (CASCADE), `entry_date`, `category` (`abdominal`/`obstetrics`/`gynaecology`/`small_parts_thyroid`/`breast`/`vascular_doppler`/`musculoskeletal`/`scrotal`/`paediatric`/`cardiac_echo`/`general_ultrasound`/`other`), `procedure_type`, `scan_count` (0–500), `duration_hours` (0–24, 2 decimals; scans or hours > 0), `supervisor_name`, `reflection`, `supervisor_feedback`, `verified_at`, `verified_by` | The Clinical Scan Log. A reviewer verifies (signs) an entry and leaves feedback; a student who changes a verified entry clears its verification. The Specialty Summary (per category: scans, hours, verified totals, verifiers) is computed from these rows, never stored. |
+| `worksheet_reviews` | `submission_id` (CASCADE), `reviewer_id` (RESTRICT), `decision` (`completed`/`rework`), `feedback`, `verified_scans`, `verified_hours` | Each review decision. `CHECK`: rework requires feedback; a sign-off (`completed`) records the totals it verified. |
+
 ### Online classes
 | Table | Key columns | Notes |
 |---|---|---|
@@ -292,6 +306,7 @@ One definition of "what belongs to whom", used by the `enrolment_progress` view 
 | `module_available_to(module, student)` | `TRUE` for course-level content, unrestricted modules, or modules restricted to the student's batch |
 | `video_available_to(video, module, student)` | The module is available and the video is unrestricted or restricted to the student's batch |
 | `assignment_assigned_to(assignment, batch, module, student)` | The module is available and the work is course-wide, or for the student's batch (and, with selected students, the student is one of them) |
+| `worksheet_assigned_to(worksheet, batch, module, student)` | The same rule for practical worksheets (migration 023), with `worksheet_students` as the selected students |
 
 A batched enrolment is visible only to the batch's professors; course and module professors keep every unbatched one.
 

@@ -114,7 +114,8 @@ export async function deleteCourse(id, actor) {
       `SELECT c.title,
               (SELECT count(*) FROM course_enrolments WHERE course_id = c.id) AS enrolments,
               (SELECT count(*) FROM videos WHERE course_id = c.id) AS videos,
-              (SELECT count(*) FROM assignments WHERE course_id = c.id) AS assignments
+              (SELECT count(*) FROM assignments WHERE course_id = c.id) AS assignments,
+              (SELECT count(*) FROM practical_worksheets WHERE course_id = c.id) AS worksheets
          FROM courses c WHERE c.id = $1 FOR UPDATE`,
       [id],
     );
@@ -124,6 +125,7 @@ export async function deleteCourse(id, actor) {
       [course.enrolments, 'enrolment'],
       [course.videos, 'video'],
       [course.assignments, 'assignment'],
+      [course.worksheets, 'practical worksheet'],
     ]
       .filter(([n]) => Number(n))
       .map(([n, word]) => `${n} ${word}${Number(n) === 1 ? '' : 's'}`);

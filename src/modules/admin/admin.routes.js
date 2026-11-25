@@ -17,6 +17,7 @@ import applicationRoutes from '../applications/applications.admin.routes.js';
 import settingsRoutes from './settings/settings.routes.js';
 import activityRoutes from './activity/activity.routes.js';
 import { adminMeetingRoutes } from '../meetings/meetings.routes.js';
+import { adminWorksheetRoutes } from '../worksheets/worksheets.routes.js';
 
 // Mounted at /api/admin behind authenticate + authorize('admin').
 const router = Router();
@@ -34,6 +35,7 @@ for (const routes of [
   agentRoutes,
   referralRoutes,
   assignmentRoutes,
+  adminWorksheetRoutes,
   adminMeetingRoutes,
   videoRoutes,
   enquiryRoutes,

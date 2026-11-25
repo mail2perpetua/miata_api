@@ -4,6 +4,7 @@ import { uploadSingle } from '../../middleware/upload.js';
 import { validate } from '../../middleware/validate.js';
 import { id, isoDate, money, optionalText, requiredText } from '../../validators/common.js';
 import { studentMeetingRoutes } from '../meetings/meetings.routes.js';
+import { studentWorksheetRoutes } from '../worksheets/worksheets.routes.js';
 import * as ctrl from './student.controller.js';
 
 // Mounted at /api/student behind authenticate + authorize('student').
@@ -87,5 +88,6 @@ router.get('/payments/:paymentId/proof', validate({ params: z.object({ paymentId
 router.get('/progress', ctrl.progress);
 router.get('/completion', ctrl.completion);
 router.use(studentMeetingRoutes);
+router.use(studentWorksheetRoutes);
 
 export default router;

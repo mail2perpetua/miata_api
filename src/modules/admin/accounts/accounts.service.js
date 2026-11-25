@@ -221,11 +221,13 @@ const DELETE_BLOCKERS = {
     ['assignment submission', 'SELECT count(*) FROM assignment_submissions WHERE student_id = $1'],
     ['completed course', `SELECT count(*) FROM course_enrolments WHERE student_id = $1 AND status = 'completed'`],
     ['comment', 'SELECT count(*) FROM submission_comments WHERE author_id = $1'],
+    ['practical worksheet logbook', 'SELECT count(*) FROM worksheet_submissions WHERE student_id = $1'],
   ],
   professor: [
     ['online class', 'SELECT count(*) FROM meetings WHERE professor_id = $1'],
     ['assignment review', 'SELECT count(*) FROM assignment_reviews WHERE professor_id = $1'],
     ['comment', 'SELECT count(*) FROM submission_comments WHERE author_id = $1'],
+    ['worksheet review', 'SELECT count(*) FROM worksheet_reviews WHERE reviewer_id = $1'],
   ],
   agent: [['referred student', 'SELECT count(*) FROM agent_referrals WHERE agent_id = $1']],
 };

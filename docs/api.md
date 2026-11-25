@@ -3,7 +3,7 @@
 Base URL: `/api` on the miata-api server (default `http://localhost:5000/api`). In development, miata-web's Vite server proxies
 `/api` to it, so the browser sees one origin. When miata-web is hosted on another origin, add that origin to `FRONTEND_URL` /
 `CORS_ORIGINS` (credentials are allowed for those origins only).
-All 162 routes are listed below, grouped by area. Request and response bodies are JSON (`camelCase`), except file uploads (`multipart/form-data`) and downloads.
+All 204 routes are listed below, grouped by area. Request and response bodies are JSON (`camelCase`), except file uploads (`multipart/form-data`) and downloads.
 
 ## Conventions
 
@@ -72,10 +72,10 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `POST /admin/courses` · `PUT /admin/courses/:courseId` | `{ code, title, description?, category?, durationValue?, durationUnit? (days\|weeks\|months\|years), feeAmount? (≥ 0, 2 decimals), isActive, academicYear? (e.g. 2026–2027), startDate?, endDate? (YYYY-MM-DD, not before the start; week 1 begins on the start date), scheduleNotes? }`. The fee is copied to each new enrolment; existing enrolments keep theirs. Dates ending before a scheduled topic's week are refused (`422`). |
 | `GET /admin/courses/:courseId` | Course, counts, ordered modules with lessons (each with `weekNumber`, `courseLecturerId` and `lecturerName` for a scheduled session), module professors, the batches each module is restricted to (`batches`, empty = every batch) and each module's teaching status as its professors set it (`teachingStatus`, `teachingStartedAt`, `teachingCompletedAt`, `teachingUpdatedAt`, `teachingUpdatedBy` — see `PUT /professor/modules/:moduleId/status`), course professors, `batches` taking the course, and `lecturers` (as below) |
 | `PATCH /admin/courses/:courseId/status` | `{ isActive }` |
-| `DELETE /admin/courses/:courseId` | Only a course nobody has used: `409` (with `details.blockers`) while it has enrolments, videos or assignments — deactivate it instead. Its modules, lessons, timetable, lecturers and teaching assignments are deleted with it. |
+| `DELETE /admin/courses/:courseId` | Only a course nobody has used: `409` (with `details.blockers`) while it has enrolments, videos, assignments or practical worksheets — deactivate it instead. Its modules, lessons, timetable, lecturers and teaching assignments are deleted with it. |
 | `GET /admin/courses/:courseId/students` | Enrolled students with progress. `search, status (active\|suspended\|completed)` |
 | `POST /admin/courses/:courseId/modules` · `PUT /admin/modules/:moduleId` | `{ title, description? }` |
-| `DELETE /admin/modules/:moduleId` | Deletes its lessons. Videos and assignments stay on the course. |
+| `DELETE /admin/modules/:moduleId` | Deletes its lessons. Videos, assignments and practical worksheets stay on the course. |
 | `PUT /admin/courses/:courseId/modules/order` | `{ ids: [moduleId…] }` (every module exactly once) |
 | `POST /admin/modules/:moduleId/lessons` · `PUT /admin/lessons/:lessonId` | `{ title, content?, durationMinutes?, weekNumber?, courseLecturerId? }` — a curriculum topic, or a weekly session: the programme week (within the course's dates when it has both) and the course lecturer teaching it (one of the course's lecturers; needs a week). `422` otherwise. |
 | `DELETE /admin/lessons/:lessonId` | |
@@ -106,7 +106,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `POST /admin/batches` | `{ code, name, description?, startDate?, endDate? (YYYY-MM-DD, not before start), isActive, courseIds?, professorIds? }`. Codes are upper-cased (`409` when taken). Courses must be active. |
 | `GET /admin/batches/:batchId` | Batch, counts, progress, `courses` (enrolled / completed students of the batch) and `professors` |
 | `PUT /admin/batches/:batchId` · `PATCH /admin/batches/:batchId/status` | Batch fields · `{ isActive }`. An inactive batch keeps its students and history but takes no new students, courses or batch assignments (`422`). |
-| `DELETE /admin/batches/:batchId` | Only an empty batch: `409` while it has students, assignments, online classes or restricted material (deactivate it instead) |
+| `DELETE /admin/batches/:batchId` | Only an empty batch: `409` while it has students, assignments, practical worksheets, online classes or restricted material (deactivate it instead) |
 | `GET /admin/batches/:batchId/students` | Students with per-course `courses[].progress`, `averagePercent` and assignment tracking (`assignmentsTotal, assignmentsSubmitted, assignmentsPendingReview, assignmentsRework, assignmentsCompleted, assignmentsOverdue`). `search, sort (full_name\|added_at\|student_code)` |
 | `POST /admin/batches/:batchId/students` | `{ studentIds: [] }`: adds them, moving students from their current batch (one batch per student), and enrols them in the batch's active courses. Returns `{ added, moved, alreadyInBatch, enrolled }`. |
 | `DELETE /admin/batches/:batchId/students/:studentId` | Leaves the batch; enrolments, submissions and progress are kept |
@@ -129,7 +129,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `GET /admin/agents/:userId` | Profile, referral code + link, counts, 12-month trend, referrals by course |
 | `PUT /admin/{role}s/:userId` | Identity and profile fields |
 | `PATCH /admin/{role}s/:userId/status` | `{ isActive }`. Deactivation ends sessions immediately. Reactivating a student whose access has ended keeps them active until a later course end date passes. |
-| `DELETE /admin/{role}s/:userId` | Delete the account. `409` with the reason (`details.blockers`) while records others rely on exist — students: fee payments, submissions, completed courses, comments; professors: online classes, reviews, comments; agents: referred students — deactivate it instead. A student's other enrolments go with the account; profiles, batch places, teaching assignments, sessions and notifications are removed by the database. |
+| `DELETE /admin/{role}s/:userId` | Delete the account. `409` with the reason (`details.blockers`) while records others rely on exist — students: fee payments, submissions, completed courses, comments, practical worksheet logbooks; professors: online classes, reviews, comments, worksheet reviews; agents: referred students — deactivate it instead. A student's other enrolments go with the account; profiles, batch places, teaching assignments, sessions and notifications are removed by the database. |
 | `POST /admin/{role}s/:userId/temporary-password` | `{ temporaryPassword }`: ends their sessions; they sign in with it directly (no forced change) |
 | `PUT /admin/students/:userId/referral` | `{ agentId \| null }`: attribute, reassign or remove (logged with the previous agent) |
 | `PUT /admin/students/:userId/batch` | `{ batchId \| null }`: add to a batch (moving from the current one, enrolling in its courses) or take out of it (logged) |
@@ -212,6 +212,22 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `POST /admin/applications/:applicationId/reject` | `{ note? }` (not sent to the applicant). A rejected application can still be approved. |
 | `DELETE /admin/applications/:applicationId` | Deletes the application and its documents; an approved applicant's student account is kept |
 
+**Practical worksheets** (clinical training logbooks: admins create, manage and review them for every course and batch, with the same routes as professors — see *Practical worksheets* below)
+
+| Method & path | Body / query |
+|---|---|
+| `GET /admin/worksheets` | `courseId, moduleId, batchId, published, search, sort (title\|due_at\|created_at\|pending)`. Each with the course, module, `templateName`, `createdByName`, the audience (`batchId, batchName, recipientCount, recipients`), `canManage` and logbook counts over the students it is for (`studentCount, draftCount, submittedCount, pendingCount, reworkCount, completedCount`). With `batchId`: the batch's worksheets (its own and course-wide in its courses), counted for that batch's students. |
+| `POST /admin/worksheets` · `PUT /admin/worksheets/:worksheetId` | multipart: `courseId, moduleId?, batchId?, studentIds? (comma-separated), title, instructions?, dueAt? (ISO), isPublished, removeTemplate?` + optional file `template` (the blank worksheet: pdf, doc(x), ppt(x), xls(x), zip, txt, jpg, png; ≤ `MAX_DOCUMENT_SIZE_MB`). Placement as for assignments: course-wide, or for an active batch taking the course (narrowed to `studentIds`, students of the batch enrolled in the course); the module must belong to the course (and be available to the batch) — `422` on the offending field. Publishing assigns it to, and notifies, the actively enrolled students it is for (and anyone added later). Course or batch cannot change once a student has a logbook (`409`). |
+| `GET /admin/worksheets/:worksheetId` · `DELETE …` | Detail as in the list. Delete: `409` once any student has a logbook for it (unpublish instead); the template is deleted with it. |
+| `GET /admin/worksheets/:worksheetId/template` | The template file |
+| `GET /admin/worksheets/:worksheetId/students` | Every student the worksheet is for (or who has a logbook for it): `studentId, fullName, studentCode, batchName, submissionId, status (not_started\|draft\|submitted\|in_review\|rework\|completed), entryCount, totalScans, totalHours, submittedAt, reviewedAt` |
+| `GET /admin/worksheet-options/courses` · `GET /admin/worksheet-options/courses/:courseId/modules?batchId=` · `GET /admin/worksheet-options/students?courseId=&batchId=` | Form options: courses (`wholeCourse, modules, batches`), the modules a worksheet may go in, and the batch's students enrolled in the course |
+| `GET /admin/worksheet-submissions` | Logbooks the caller may review: `status (pending\|draft\|submitted\|in_review\|rework\|completed\|all; none = every handed-in logbook, drafts excluded), courseId, batchId, worksheetId, studentId, search, sort (submitted_at\|updated_at\|status\|student\|worksheet\|due_at)`, with `entryCount, totalScans, totalHours`, the student's batch and `reviewerName` |
+| `GET /admin/worksheet-submissions/:submissionId` | The logbook: placement details (`trainingSite, trainingStart, trainingEnd, clinicalSupervisor, modality`), `notes`, `hasFile, fileName, fileSize`, `entries[] { id, entryDate, category, procedureType, scanCount, durationHours, supervisorName, reflection, supervisorFeedback, verifiedAt, verifiedByName }`, `summary { categories[] { category, entries, scans, hours, verifiedScans, verifiedHours, verifiers[] } (all twelve), totals { entries, scans, hours, verifiedEntries, verifiedScans, verifiedHours } }`, `reviews[] { decision, feedback, verifiedScans, verifiedHours, reviewerName, createdAt }` (newest first), `supervisorDesignation`, `canReview`, `canReopen` |
+| `GET /admin/worksheet-submissions/:submissionId/file` | The student's completed worksheet file |
+| `PUT /admin/worksheet-submissions/:submissionId/entries/:entryId` | `{ verified?, feedback? }`: verify (sign) or un-verify an entry and/or set its feedback (`null` clears). Only while `submitted` / `in_review` (`409` otherwise); a submitted logbook moves to `in_review`. |
+| `POST /admin/worksheet-submissions/:submissionId/review` | `{ decision: completed\|rework, feedback?, designation? }` (feedback required for rework). `completed` (from `submitted` / `in_review`) signs the logbook off: every entry not yet verified is verified, the totals are recorded with the review and `designation` (professional registration / designation) on the logbook. `rework` returns it to the student — also from `completed`, which reopens it. The student is notified. Returns the logbook. |
+
 **Online classes** (read-only monitoring: professors schedule them — see the Professor section)
 
 | Method & path | Query / notes |
@@ -259,6 +275,18 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `POST /professor/meetings/:meetingId/cancel` | `{ reason? }` — the audience is e-mailed (reason included, link withheld). `409` if already cancelled or over. |
 | `POST /professor/meetings/:meetingId/resend` | Retries e-mails that failed or were skipped. Returns `{ retried, sent, failed, skipped, meeting }`. |
 | `GET /professor/meetings/batches/:batchId/students` | The batch's active students (to choose "selected students"). `404` outside the professor's batches. |
+| `GET /professor/worksheets` | Worksheets the professor manages (drafts included) plus course-wide worksheets in their batches' courses, which they review for their batch (`canManage: false`); counts cover only the students they teach. `courseId, moduleId, batchId, published, search, sort (title\|due_at\|created_at\|pending)`. Each with the course, module, `templateName`, `createdByName`, the audience (`batchId, batchName, recipientCount, recipients`), `canManage` and logbook counts over the students it is for (`studentCount, draftCount, submittedCount, pendingCount, reworkCount, completedCount`). With `batchId`: the batch's worksheets (its own and course-wide in its courses), counted for that batch's students. |
+| `POST /professor/worksheets` · `PUT /professor/worksheets/:worksheetId` | multipart: `courseId, moduleId?, batchId?, studentIds? (comma-separated), title, instructions?, dueAt? (ISO), isPublished, removeTemplate?` + optional file `template` (the blank worksheet: pdf, doc(x), ppt(x), xls(x), zip, txt, jpg, png; ≤ `MAX_DOCUMENT_SIZE_MB`). Placement as for assignments: course-wide, or for an active batch taking the course (narrowed to `studentIds`, students of the batch enrolled in the course); the module must belong to the course (and be available to the batch) — `422` on the offending field. Publishing assigns it to, and notifies, the actively enrolled students it is for (and anyone added later). Course or batch cannot change once a student has a logbook (`409`). |
+| `GET /professor/worksheets/:worksheetId` · `DELETE …` | Detail as in the list. Delete: `409` once any student has a logbook for it (unpublish instead); the template is deleted with it. |
+| `GET /professor/worksheets/:worksheetId/template` | The template file |
+| `GET /professor/worksheets/:worksheetId/students` | Every student the worksheet is for (or who has a logbook for it): `studentId, fullName, studentCode, batchName, submissionId, status (not_started\|draft\|submitted\|in_review\|rework\|completed), entryCount, totalScans, totalHours, submittedAt, reviewedAt` |
+| `GET /professor/worksheet-options/courses` · `GET /professor/worksheet-options/courses/:courseId/modules?batchId=` · `GET /professor/worksheet-options/students?courseId=&batchId=` | Form options: courses (`wholeCourse, modules, batches`), the modules a worksheet may go in, and the batch's students enrolled in the course |
+| `GET /professor/worksheet-submissions` | Logbooks the professor may review (the batch's professors for a batched enrolment, else the worksheet's managers): `status (pending\|draft\|submitted\|in_review\|rework\|completed\|all; none = every handed-in logbook, drafts excluded), courseId, batchId, worksheetId, studentId, search, sort (submitted_at\|updated_at\|status\|student\|worksheet\|due_at)`, with `entryCount, totalScans, totalHours`, the student's batch and `reviewerName` |
+| `GET /professor/worksheet-submissions/:submissionId` | The logbook: placement details (`trainingSite, trainingStart, trainingEnd, clinicalSupervisor, modality`), `notes`, `hasFile, fileName, fileSize`, `entries[] { id, entryDate, category, procedureType, scanCount, durationHours, supervisorName, reflection, supervisorFeedback, verifiedAt, verifiedByName }`, `summary { categories[] { category, entries, scans, hours, verifiedScans, verifiedHours, verifiers[] } (all twelve), totals { entries, scans, hours, verifiedEntries, verifiedScans, verifiedHours } }`, `reviews[] { decision, feedback, verifiedScans, verifiedHours, reviewerName, createdAt }` (newest first), `supervisorDesignation`, `canReview`, `canReopen` |
+| `GET /professor/worksheet-submissions/:submissionId/file` | The student's completed worksheet file |
+| `PUT /professor/worksheet-submissions/:submissionId/entries/:entryId` | `{ verified?, feedback? }`: verify (sign) or un-verify an entry and/or set its feedback (`null` clears). Only while `submitted` / `in_review` (`409` otherwise); a submitted logbook moves to `in_review`. |
+| `POST /professor/worksheet-submissions/:submissionId/review` | `{ decision: completed\|rework, feedback?, designation? }` (feedback required for rework). `completed` (from `submitted` / `in_review`) signs the logbook off: every entry not yet verified is verified, the totals are recorded with the review and `designation` (professional registration / designation) on the logbook. `rework` returns it to the student — also from `completed`, which reopens it. The student is notified. Returns the logbook. |
+| `POST /professor/worksheet-submissions/:submissionId/start-review` | `submitted → in_review` (the review page calls it on opening a submitted logbook) |
 
 ## Student — `/api/student` (role `student`, own enrolments and own batch's material only)
 
@@ -285,6 +313,35 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `POST /student/payments` | multipart: file `proof` (png, jpg, webp or pdf; ≤ `MAX_DOCUMENT_SIZE_MB`) + `courseId, amount (> 0), paidOn (YYYY-MM-DD, not in the future), method (bank_transfer\|upi\|card\|cash\|cheque\|other), reference?, notes?`. The amount may not exceed the balance less payments awaiting verification (`422`). Saved as `pending`; admins are notified. |
 | `GET /student/payments/:paymentId/proof` | Own proofs only |
 | `GET /student/meetings?when=upcoming\|past` | Online classes of the student's batch, or shared with them: `title, description, platform, meetingUrl, startsAt, endsAt, durationMinutes, status, cancelReason, batchName, professorName`. Upcoming includes cancelled classes (with `meetingUrl: null`). The dashboard also returns the next four as `upcomingMeetings`. |
+
+| `GET /student/worksheets` | `courseId, status (not_started\|draft\|submitted\|in_review\|rework\|completed), limit?`. Published worksheets set for the student in their active courses (or that they already have a logbook for), those that need work first: `status`, `entryCount, totalScans, totalHours`, `isOverdue`, `batchName`, `forSelectedStudents` |
+| `GET /student/worksheets/:worksheetId` | The brief (`templateName, hasTemplate`, instructions, due date, audience), `student { fullName, studentCode, batchName }`, `status`, `isOverdue`, `canEdit`, `canSubmit`, `reason`, and `submission` (the logbook as for reviewers; `null` before the first save) |
+| `GET /student/worksheets/:worksheetId/template` | The blank worksheet |
+| `PUT /student/worksheets/:worksheetId/details` | `{ trainingSite?, trainingStart?, trainingEnd? (YYYY-MM-DD, not before the start), clinicalSupervisor?, modality? }` |
+| `POST /student/worksheets/:worksheetId/entries` · `PUT …/entries/:entryId` · `DELETE …/entries/:entryId` | `{ entryDate (YYYY-MM-DD, not in the future in APP_TIMEZONE), category, procedureType, scanCount (0–500), durationHours (0–24, 2 decimals), supervisorName?, reflection? }` — scans or hours must be above 0. Changing a verified entry clears its verification. At most 1000 entries. |
+| `PUT /student/worksheets/:worksheetId/file` · `GET …` · `DELETE …` | multipart file `file` (document types, ≤ `MAX_DOCUMENT_SIZE_MB`): attach or replace the completed worksheet (e.g. the filled-in, signed logbook); download or remove it |
+| `POST /student/worksheets/:worksheetId/submit` | `{ notes? }`. Needs at least one entry or an attached file (`409 WORKSHEET_EMPTY`). Notifies the professors who may review it (the admins when there are none). |
+
+Every change saves the logbook (created as a draft on the first save) and returns the worksheet as `GET`. Changes are allowed while the logbook is a draft or in rework and the enrolment is active; otherwise `409 WORKSHEET_LOCKED` with the reason.
+
+## Practical worksheets
+
+| Who | May |
+|---|---|
+| Professor | Create, edit, publish/unpublish and delete (no logbooks yet) worksheets in their scope — course-wide, or for one of their batches (whole batch or selected students); verify entries, give feedback and decide on the logbooks they may review |
+| Admin | The same for every course and batch, and review any logbook |
+| Student | Fill in their logbook for published worksheets set for them (course active): placement details, scan log entries and an optional completed file; submit it, and update and resubmit it after rework |
+
+| Status | Set by | Next |
+|---|---|---|
+| `not_started` (no logbook; derived, not stored) | — | `draft` on the student's first save |
+| `draft` | student saves details, entries or a file | `submitted` |
+| `submitted` | `POST /student/worksheets/:id/submit` | `in_review` (opened or an entry annotated), or directly `completed` / `rework` |
+| `in_review` | `start-review`, or a reviewer annotating an entry | `completed` / `rework` |
+| `rework` | reviewer decision, feedback required | the student edits and submits again (`submitted`) |
+| `completed` | reviewer sign-off: every entry verified, totals recorded | `rework` if a reviewer reopens it |
+
+The services answer disallowed actions with `409`; a database trigger (migration 023) rejects any other status change. Practical worksheets do not count towards course completion.
 
 ## Assignment and submission lifecycle
 
@@ -319,3 +376,4 @@ apply to every query (`src/repositories/scope.js` and the SQL functions of migra
 | Modules and videos | Available to every batch unless restricted to some batches; a restricted module takes its lessons, videos and assignments with it. Students not in a batch see unrestricted material only. |
 | Progress and completion | Count only the videos and assignments that apply to the student, so another batch's material never blocks a completion. |
 | Notifications | Publishing work notifies the students it is for; a submission or comment notifies the professors who may review it. |
+| Practical worksheets | The same rules as assignments: course-wide, for one batch, or for selected students of one batch; a batched student's logbook is reviewed by the batch's professors. |
