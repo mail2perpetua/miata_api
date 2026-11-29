@@ -78,6 +78,14 @@ npm run db:script       # regenerates database/miata_live_db.sql (also after cha
 
 To start again from the seed data, delete `miata_live_db` in pgAdmin (this deletes all its data) and run step 2 again.
 
+## Certificates and transcripts: signatories
+
+Students download their Professional Certificate of Course Completion, academic transcript and Clinical Supervision Log
+Book as PDFs. Before issuing them, name MIATA's authorised signatories in `src/modules/documents/documents.content.js`
+(`SIGNATORIES`: name and title of each, at most two) and, for printed signatures, put each signature image (PNG) in
+`assets/documents/` and give its file name as `signature`. Until then the documents show an "Authorised Signatory" line
+for a wet-ink signature. Course material uploads are limited by `MAX_MATERIAL_SIZE_MB` in `.env` (default 100).
+
 ## Problems?
 
 | Problem | Fix |
