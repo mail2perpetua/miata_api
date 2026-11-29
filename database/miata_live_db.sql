@@ -1711,6 +1711,256 @@ $$;
 
 INSERT INTO schema_migrations (name) VALUES ('023_practical_worksheets.sql');
 
+-- ═══ Migration 024_teaching_content.sql ═══
+
+-- 024 · Teaching content professors manage, class links, and issued certificates.
+--
+--   modules.created_by        who added the module. Professors add modules to the courses they teach (migration 002's
+--                             admin-only curriculum is unchanged); a professor may delete a module they added while
+--                             nothing is attached to it.
+--   lessons.meeting_url …     a weekly session's class links (015–016): the online class it is held in (Google Meet,
+--                             Zoom or Microsoft Teams; meeting_platform is derived from the link, never client-supplied)
+--                             and a recording. Only sessions (lessons with a week) carry links.
+--   course_materials          documents (PDF, Word, PowerPoint, Excel, …) and links in a course or module, course-wide
+--                             (batch_id NULL) or for one batch: the assignment rules of migration 010, without selected
+--                             students. A module restricted to other batches takes its material with it
+--                             (material_available_to).
+--   module_results            a student's grade in a module, one row per attempt (a resit is attempt 2, …): A–F, where
+--                             A–D pass and E–F fail. Recorded by the module's professors (as for reviewing submissions:
+--                             the batch's professors for a batched enrolment) or admins; the transcript (mark sheet)
+--                             prints the latest attempt of each module.
+--   course_certificates       the Professional Certificate of Course Completion of a completed enrolment: its number
+--                             (MIATA-C<year>-<n>, assigned once, on the first download) and the completion date it states.
+
+-- ─── Modules: who added them ────────────────────────────────────────────
+
+ALTER TABLE modules ADD COLUMN created_by BIGINT;
+ALTER TABLE modules ADD CONSTRAINT fk_modules_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL;
+
+-- ─── Weekly sessions: class links ───────────────────────────────────────
+
+ALTER TABLE lessons ADD COLUMN meeting_url      TEXT;
+ALTER TABLE lessons ADD COLUMN meeting_platform TEXT;
+ALTER TABLE lessons ADD COLUMN recording_url    TEXT;
+ALTER TABLE lessons ADD COLUMN links_updated_by BIGINT;
+ALTER TABLE lessons ADD COLUMN links_updated_at TIMESTAMPTZ;
+
+ALTER TABLE lessons ADD CONSTRAINT fk_lessons_links_updated_by FOREIGN KEY (links_updated_by) REFERENCES users (id) ON DELETE SET NULL;
+ALTER TABLE lessons ADD CONSTRAINT ck_lessons_links_on_sessions
+  CHECK (week_number IS NOT NULL OR (meeting_url IS NULL AND recording_url IS NULL));
+ALTER TABLE lessons ADD CONSTRAINT ck_lessons_meeting_platform
+  CHECK ((meeting_url IS NULL) = (meeting_platform IS NULL)
+         AND (meeting_platform IS NULL OR meeting_platform IN ('google_meet', 'zoom', 'teams')));
+ALTER TABLE lessons ADD CONSTRAINT ck_lessons_link_urls
+  CHECK ((meeting_url IS NULL OR meeting_url ~ '^https://') AND (recording_url IS NULL OR recording_url ~ '^https://'));
+
+-- ─── Course materials ───────────────────────────────────────────────────
+
+-- Uploaded course material is stored as files of kind 'material' (UPLOAD_DIR/materials).
+ALTER TABLE files DROP CONSTRAINT ck_files_kind;
+ALTER TABLE files ADD CONSTRAINT ck_files_kind
+  CHECK (kind IN ('video', 'attachment', 'submission', 'payment_proof', 'application_document', 'material'));
+
+CREATE TABLE course_materials (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  course_id     BIGINT      NOT NULL,
+  module_id     BIGINT,
+  batch_id      BIGINT,
+  kind          TEXT        NOT NULL,          -- file: an uploaded document · link: a web address
+  title         TEXT        NOT NULL,
+  description   TEXT,
+  file_id       BIGINT,
+  url           TEXT,
+  position      INTEGER     NOT NULL DEFAULT 0,
+  is_published  BOOLEAN     NOT NULL DEFAULT FALSE,
+  published_at  TIMESTAMPTZ,
+  created_by    BIGINT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- A material keeps its course and batch (RESTRICT, like assignments: the service lists them among the reasons a course or
+-- batch cannot be deleted); a deleted module leaves it on the course. The file row is deleted with the material by the
+-- service, which also removes the bytes.
+ALTER TABLE course_materials ADD CONSTRAINT fk_course_materials_course     FOREIGN KEY (course_id)  REFERENCES courses (id) ON DELETE RESTRICT;
+ALTER TABLE course_materials ADD CONSTRAINT fk_course_materials_module     FOREIGN KEY (module_id)  REFERENCES modules (id) ON DELETE SET NULL;
+ALTER TABLE course_materials ADD CONSTRAINT fk_course_materials_batch      FOREIGN KEY (batch_id)   REFERENCES batches (id) ON DELETE RESTRICT;
+ALTER TABLE course_materials ADD CONSTRAINT fk_course_materials_file       FOREIGN KEY (file_id)    REFERENCES files (id)   ON DELETE RESTRICT;
+ALTER TABLE course_materials ADD CONSTRAINT fk_course_materials_created_by FOREIGN KEY (created_by) REFERENCES users (id)   ON DELETE SET NULL;
+
+ALTER TABLE course_materials ADD CONSTRAINT uq_course_materials_file UNIQUE (file_id);
+ALTER TABLE course_materials ADD CONSTRAINT ck_course_materials_kind CHECK (kind IN ('file', 'link'));
+ALTER TABLE course_materials ADD CONSTRAINT ck_course_materials_content
+  CHECK ((kind = 'file') = (file_id IS NOT NULL) AND (kind = 'link') = (url IS NOT NULL));
+ALTER TABLE course_materials ADD CONSTRAINT ck_course_materials_url CHECK (url IS NULL OR url ~ '^https?://');
+ALTER TABLE course_materials ADD CONSTRAINT ck_course_materials_title CHECK (length(trim(title)) BETWEEN 1 AND 200);
+ALTER TABLE course_materials ADD CONSTRAINT ck_course_materials_published CHECK (NOT is_published OR published_at IS NOT NULL);
+
+CREATE INDEX course_materials_course_idx ON course_materials (course_id, is_published);
+CREATE INDEX course_materials_module_idx ON course_materials (module_id);
+CREATE INDEX course_materials_batch_idx ON course_materials (batch_id);
+
+CREATE TRIGGER course_materials_updated_at BEFORE UPDATE ON course_materials FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Same rule as assignment_assigned_to (010), without selected students: the module is available to the student, and the
+-- material is course-wide or for the student's batch.
+CREATE FUNCTION material_available_to(p_batch_id BIGINT, p_module_id BIGINT, p_student_id BIGINT) RETURNS BOOLEAN
+LANGUAGE sql STABLE AS $$
+  SELECT module_available_to(p_module_id, p_student_id)
+     AND (p_batch_id IS NULL
+          OR EXISTS (SELECT 1 FROM batch_students bs WHERE bs.batch_id = p_batch_id AND bs.student_id = p_student_id))
+$$;
+
+-- ─── Module results (the mark sheet) ────────────────────────────────────
+
+CREATE TABLE module_results (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  module_id    BIGINT      NOT NULL,
+  student_id   BIGINT      NOT NULL,
+  attempt_no   INTEGER     NOT NULL DEFAULT 1,
+  grade        TEXT        NOT NULL,
+  result       TEXT        NOT NULL GENERATED ALWAYS AS (CASE WHEN grade IN ('A', 'B', 'C', 'D') THEN 'pass' ELSE 'fail' END) STORED,
+  remarks      TEXT,
+  recorded_by  BIGINT,
+  recorded_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Results are student records: their module and student are kept (the services list them among the reasons a module or
+-- student cannot be deleted).
+ALTER TABLE module_results ADD CONSTRAINT fk_module_results_module      FOREIGN KEY (module_id)   REFERENCES modules (id) ON DELETE RESTRICT;
+ALTER TABLE module_results ADD CONSTRAINT fk_module_results_student     FOREIGN KEY (student_id)  REFERENCES users (id)   ON DELETE RESTRICT;
+ALTER TABLE module_results ADD CONSTRAINT fk_module_results_recorded_by FOREIGN KEY (recorded_by) REFERENCES users (id)   ON DELETE SET NULL;
+
+ALTER TABLE module_results ADD CONSTRAINT uq_module_results_attempt UNIQUE (module_id, student_id, attempt_no);
+ALTER TABLE module_results ADD CONSTRAINT ck_module_results_attempt CHECK (attempt_no BETWEEN 1 AND 20);
+ALTER TABLE module_results ADD CONSTRAINT ck_module_results_grade CHECK (grade IN ('A', 'B', 'C', 'D', 'E', 'F'));
+
+CREATE INDEX module_results_student_idx ON module_results (student_id, module_id, attempt_no DESC);
+
+CREATE TRIGGER module_results_updated_at BEFORE UPDATE ON module_results FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- ─── Certificates ───────────────────────────────────────────────────────
+
+CREATE SEQUENCE course_certificate_number_seq;
+
+CREATE TABLE course_certificates (
+  id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  enrolment_id        BIGINT      NOT NULL,
+  certificate_number  TEXT        NOT NULL,
+  completed_on        DATE        NOT NULL,   -- the completion date the certificate states
+  issued_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  issued_by           BIGINT                  -- who first downloaded it (the student, or an admin)
+);
+
+-- An issued certificate is a record: its enrolment (which, once completed, cannot be deleted) is kept.
+ALTER TABLE course_certificates ADD CONSTRAINT fk_course_certificates_enrolment FOREIGN KEY (enrolment_id) REFERENCES course_enrolments (id) ON DELETE RESTRICT;
+ALTER TABLE course_certificates ADD CONSTRAINT fk_course_certificates_issued_by FOREIGN KEY (issued_by)    REFERENCES users (id)             ON DELETE SET NULL;
+ALTER TABLE course_certificates ADD CONSTRAINT uq_course_certificates_enrolment UNIQUE (enrolment_id);
+ALTER TABLE course_certificates ADD CONSTRAINT uq_course_certificates_number    UNIQUE (certificate_number);
+
+INSERT INTO schema_migrations (name) VALUES ('024_teaching_content.sql');
+
+-- ═══ Migration 025_certificate_details.sql ═══
+
+-- 025 · Certificate details an admin may correct, one student's certificate at a time.
+--
+--   course_certificates.student_name   the name printed on the certificate when it differs from the student's account name
+--                                      (NULL: the account name, as before — so a later correction of the account follows)
+--   course_certificates.course_title   the course as printed (NULL: the course's title)
+--   course_certificates.issued_on      the date of issue printed (NULL: the day it was first issued, issued_at in APP_TIMEZONE)
+--   course_certificates.edited_by      who last changed the details, and when (NULL: never changed)
+--   course_certificates.edited_at
+--
+-- The certificate number and the completion date (completed_on) were already stored and may now be changed too. Every
+-- change is recorded in activity_logs (certificate.updated) with the previous and new values.
+
+ALTER TABLE course_certificates ADD COLUMN student_name TEXT;
+ALTER TABLE course_certificates ADD COLUMN course_title TEXT;
+ALTER TABLE course_certificates ADD COLUMN issued_on    DATE;
+ALTER TABLE course_certificates ADD COLUMN edited_by    BIGINT;
+ALTER TABLE course_certificates ADD COLUMN edited_at    TIMESTAMPTZ;
+
+ALTER TABLE course_certificates ADD CONSTRAINT fk_course_certificates_edited_by FOREIGN KEY (edited_by) REFERENCES users (id) ON DELETE SET NULL;
+
+-- A number is printed and used as the PDF's file name: letters, digits and hyphens (MIATA-C<year>-<n> when generated).
+ALTER TABLE course_certificates ADD CONSTRAINT ck_course_certificates_number
+  CHECK (certificate_number ~ '^[A-Z0-9][A-Z0-9-]{2,39}$');
+ALTER TABLE course_certificates ADD CONSTRAINT ck_course_certificates_student_name
+  CHECK (student_name IS NULL OR char_length(btrim(student_name)) BETWEEN 2 AND 120);
+ALTER TABLE course_certificates ADD CONSTRAINT ck_course_certificates_course_title
+  CHECK (course_title IS NULL OR char_length(btrim(course_title)) BETWEEN 2 AND 200);
+ALTER TABLE course_certificates ADD CONSTRAINT ck_course_certificates_issued_after_completion
+  CHECK (issued_on IS NULL OR issued_on >= completed_on);
+ALTER TABLE course_certificates ADD CONSTRAINT ck_course_certificates_edited
+  CHECK (edited_by IS NULL OR edited_at IS NOT NULL);
+
+INSERT INTO schema_migrations (name) VALUES ('025_certificate_details.sql');
+
+-- ═══ Migration 026_transcript_details.sql ═══
+
+-- 026 · Transcript details an admin corrects for one student.
+--
+--   student_transcripts                        the student's transcript corrections: the name it prints (NULL: the account
+--                                              name) and who last changed a printed detail of it, and when
+--   course_enrolments.transcript_course_title  a course's title as printed on that student's transcript (NULL: the course's
+--                                              title)
+--
+-- Grades are not stored here: the transcript prints the student's module results (migration 024), which an admin may
+-- correct from the same editor. Every change is recorded in activity_logs (transcript.updated, module_result.*).
+
+CREATE TABLE student_transcripts (
+  student_id    BIGINT      PRIMARY KEY,
+  student_name  TEXT,
+  edited_by     BIGINT,
+  edited_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE student_transcripts ADD CONSTRAINT fk_student_transcripts_student   FOREIGN KEY (student_id) REFERENCES users (id) ON DELETE CASCADE;
+ALTER TABLE student_transcripts ADD CONSTRAINT fk_student_transcripts_edited_by FOREIGN KEY (edited_by)  REFERENCES users (id) ON DELETE SET NULL;
+ALTER TABLE student_transcripts ADD CONSTRAINT ck_student_transcripts_student_name
+  CHECK (student_name IS NULL OR char_length(btrim(student_name)) BETWEEN 2 AND 120);
+
+ALTER TABLE course_enrolments ADD COLUMN transcript_course_title TEXT;
+ALTER TABLE course_enrolments ADD CONSTRAINT ck_course_enrolments_transcript_course_title
+  CHECK (transcript_course_title IS NULL OR char_length(btrim(transcript_course_title)) BETWEEN 2 AND 200);
+
+INSERT INTO schema_migrations (name) VALUES ('026_transcript_details.sql');
+
+-- ═══ Migration 027_offer_letter_types.sql ═══
+
+-- 027 · Offer letter types: besides the Conditional Letter of Offer (migration 019), an admin can issue an
+-- Unconditional Letter of Offer from the same enquiry.
+--
+--   enquiries ─ 1:N ─ enquiry_offer_letters   at most one letter of each type per enquiry; no row of a type = that
+--                                             letter is "pending".
+--
+--   letter_type             conditional (every letter before this migration) | unconditional. Each letter has its own
+--                           reference number, status, e-mail outcome and stored copy of the sent PDF.
+--   deposit_amount,
+--   full_payment_discount   the payment terms of a conditional letter. An unconditional letter prints no payment terms,
+--                           so both are NULL on it (and required on a conditional one, as before).
+
+ALTER TABLE enquiry_offer_letters ADD COLUMN letter_type TEXT NOT NULL DEFAULT 'conditional';
+ALTER TABLE enquiry_offer_letters ADD CONSTRAINT ck_enquiry_offer_letters_type CHECK (letter_type IN ('conditional', 'unconditional'));
+
+ALTER TABLE enquiry_offer_letters DROP CONSTRAINT uq_enquiry_offer_letters_enquiry;
+ALTER TABLE enquiry_offer_letters ADD CONSTRAINT uq_enquiry_offer_letters_enquiry_type UNIQUE (enquiry_id, letter_type);
+
+ALTER TABLE enquiry_offer_letters ALTER COLUMN deposit_amount DROP NOT NULL;
+ALTER TABLE enquiry_offer_letters ALTER COLUMN full_payment_discount DROP NOT NULL;
+ALTER TABLE enquiry_offer_letters DROP CONSTRAINT ck_enquiry_offer_letters_amounts;
+ALTER TABLE enquiry_offer_letters ADD CONSTRAINT ck_enquiry_offer_letters_amounts CHECK (
+  tuition_fee > 0
+  AND CASE letter_type
+        WHEN 'conditional' THEN deposit_amount IS NOT NULL AND full_payment_discount IS NOT NULL
+        ELSE deposit_amount IS NULL AND full_payment_discount IS NULL
+      END
+  AND (deposit_amount IS NULL OR (deposit_amount >= 0 AND deposit_amount <= tuition_fee))
+  AND (full_payment_discount IS NULL OR (full_payment_discount >= 0 AND full_payment_discount < tuition_fee)));
+
+INSERT INTO schema_migrations (name) VALUES ('027_offer_letter_types.sql');
+
 -- ═══ Seed data (database/seed/tables) ═══
 
 -- users: 13 row(s)

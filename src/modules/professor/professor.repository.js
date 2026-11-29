@@ -1,5 +1,5 @@
 import { pool } from '../../config/db.js';
-import { AUDIENCE_COLUMNS, AUDIENCE_JOIN, submissionCounts } from '../../repositories/assignments.repository.js';
+import { AUDIENCE_COLUMNS, AUDIENCE_JOIN, SUBMISSION_COUNTS, submissionCounts } from '../../repositories/assignments.repository.js';
 import { TEACHING_STATUS_COLUMNS, TEACHING_STATUS_JOIN } from '../../repositories/moduleStatus.repository.js';
 import { professorProfile } from '../../repositories/sessions.repository.js';
 import {
@@ -159,19 +159,21 @@ export async function listAssignments(professorId, { page, pageSize, search, sor
   );
 }
 
+/** One assignment the professor may see (null otherwise); `professorId` null = an admin, who sees and manages every one. */
 export async function findAssignmentInScope(professorId, assignmentId, db = pool) {
+  const p = professorId ? '$2' : null;
   const { rows } = await db.query(
     `SELECT a.*, c.title AS course_title, m.title AS module_title,
             f.original_name AS attachment_name, f.size_bytes AS attachment_size,
             cb.full_name AS created_by_name, ${AUDIENCE_COLUMNS},
-            ${professorAssignmentPredicate('a', '$2')} AS can_manage, ${countsFor('$2')}
+            ${p ? professorAssignmentPredicate('a', p) : 'TRUE'} AS can_manage, ${p ? countsFor(p) : SUBMISSION_COUNTS}
        FROM assignments a JOIN courses c ON c.id = a.course_id
        LEFT JOIN modules m ON m.id = a.module_id
        LEFT JOIN files f ON f.id = a.attachment_file_id
        LEFT JOIN users cb ON cb.id = a.created_by
        ${AUDIENCE_JOIN}
-      WHERE a.id = $1 AND ${professorAssignmentVisiblePredicate('a', '$2')}`,
-    [assignmentId, professorId],
+      WHERE a.id = $1${p ? ` AND ${professorAssignmentVisiblePredicate('a', p)}` : ''}`,
+    p ? [assignmentId, professorId] : [assignmentId],
   );
   return rows[0] || null;
 }
@@ -238,7 +240,7 @@ export async function assignableModules(professorId, courseId, batchId = null) {
  */
 export async function teachingModules(professorId, { moduleId = null } = {}, db = pool) {
   const { rows } = await db.query(
-    `SELECT m.id, m.title, m.description, m.position, m.course_id, c.title AS course_title, c.code AS course_code,
+    `SELECT m.id, m.title, m.description, m.position, m.course_id, m.created_by, c.title AS course_title, c.code AS course_code,
             c.academic_year AS course_academic_year, c.start_date AS course_start_date, c.end_date AS course_end_date,
             ${TEACHING_STATUS_COLUMNS},
             (SELECT count(*) FROM modules m2 WHERE m2.course_id = m.course_id AND (m2.position, m2.id) < (m.position, m.id)) + 1 AS number,
@@ -293,7 +295,8 @@ export async function moduleContent(moduleId) {
     ),
     pool.query(
       `SELECT (SELECT count(*) FROM videos v WHERE v.module_id = $1 AND v.is_published) AS video_count,
-              (SELECT count(*) FROM assignments a WHERE a.module_id = $1 AND a.is_published) AS assignment_count`,
+              (SELECT count(*) FROM assignments a WHERE a.module_id = $1 AND a.is_published) AS assignment_count,
+              (SELECT count(*) FROM course_materials cm WHERE cm.module_id = $1 AND cm.is_published) AS material_count`,
       [moduleId],
     ),
   ]);

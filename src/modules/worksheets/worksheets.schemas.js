@@ -1,12 +1,16 @@
 import { z } from 'zod';
-import { boolish, id, idList, isoDate, isoDateTime, listQuery, optionalId, optionalText, requiredText } from '../../validators/common.js';
+import {
+  boolish,
+  calendarDay,
+  id,
+  idList,
+  isoDateTime,
+  listQuery,
+  optionalId,
+  optionalText,
+  requiredText,
+} from '../../validators/common.js';
 import { WORKSHEET_CATEGORIES } from './worksheets.constants.js';
-
-/** A real calendar day ('2026-02-31' is refused here rather than by the database). */
-const calendarDay = isoDate.refine((d) => {
-  const parsed = new Date(`${d}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === d;
-}, 'Enter a valid date');
 
 const optionalDay = z
   .union([calendarDay, z.literal(''), z.null()])

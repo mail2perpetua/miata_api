@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { uploadSingle } from '../../middleware/upload.js';
 import { validate } from '../../middleware/validate.js';
 import { id, isoDate, money, optionalText, requiredText } from '../../validators/common.js';
+import { studentDocumentRoutes } from '../documents/documents.routes.js';
+import { studentMaterialRoutes } from '../materials/materials.routes.js';
 import { studentMeetingRoutes } from '../meetings/meetings.routes.js';
+import { studentResultRoutes } from '../results/results.routes.js';
 import { studentWorksheetRoutes } from '../worksheets/worksheets.routes.js';
 import * as ctrl from './student.controller.js';
 
@@ -89,5 +92,8 @@ router.get('/progress', ctrl.progress);
 router.get('/completion', ctrl.completion);
 router.use(studentMeetingRoutes);
 router.use(studentWorksheetRoutes);
+router.use(studentMaterialRoutes);
+router.use(studentResultRoutes);
+router.use(studentDocumentRoutes);
 
 export default router;

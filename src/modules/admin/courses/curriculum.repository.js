@@ -19,12 +19,13 @@ export async function findLesson(id, db = pool) {
   return rows[0] || null;
 }
 
-export async function insertModule(courseId, { title, description }, db) {
+/** Add a module at the end of its course. `createdBy`: who added it (a professor may later delete a module they added). */
+export async function insertModule(courseId, { title, description }, db, createdBy = null) {
   const { rows } = await db.query(
-    `INSERT INTO modules (course_id, title, description, position)
-     VALUES ($1, $2, $3, (SELECT COALESCE(max(position), 0) + 1 FROM modules WHERE course_id = $1))
+    `INSERT INTO modules (course_id, title, description, position, created_by)
+     VALUES ($1, $2, $3, (SELECT COALESCE(max(position), 0) + 1 FROM modules WHERE course_id = $1), $4)
      RETURNING *`,
-    [courseId, title, description],
+    [courseId, title, description, createdBy],
   );
   return rows[0];
 }
@@ -58,9 +59,13 @@ export async function insertLesson(moduleId, { title, content, durationMinutes, 
   return rows[0];
 }
 
+/** Update a lesson. A lesson that is no longer a weekly session (no week) loses its class links (migration 024). */
 export async function updateLesson(id, { title, content, durationMinutes, weekNumber = null, courseLecturerId = null }, db) {
   const { rows } = await db.query(
-    `UPDATE lessons SET title = $2, content = $3, duration_minutes = $4, week_number = $5, course_lecturer_id = $6
+    `UPDATE lessons SET title = $2, content = $3, duration_minutes = $4, week_number = $5, course_lecturer_id = $6,
+            meeting_url = CASE WHEN $5::int IS NULL THEN NULL ELSE meeting_url END,
+            meeting_platform = CASE WHEN $5::int IS NULL THEN NULL ELSE meeting_platform END,
+            recording_url = CASE WHEN $5::int IS NULL THEN NULL ELSE recording_url END
       WHERE id = $1 RETURNING *`,
     [id, title, content, durationMinutes, weekNumber, courseLecturerId],
   );

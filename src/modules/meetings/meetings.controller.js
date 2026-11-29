@@ -12,7 +12,7 @@ export async function professorGet(req, res) {
 }
 
 export async function batchStudents(req, res) {
-  send(res, await service.batchStudents(req.user.id, req.valid.params.batchId));
+  send(res, await service.batchStudents(req.user.role === 'professor' ? req.user.id : null, req.valid.params.batchId));
 }
 
 // E-mails are sent after the response; their outcomes are visible on the meeting (recipients[].emailStatus).
@@ -38,7 +38,7 @@ export async function studentList(req, res) {
   send(res, await service.studentMeetings(req.user.id, req.valid.query.when));
 }
 
-// Admin (read-only monitoring)
+// Admin (every meeting; create, update, cancel and resend above serve admins too)
 
 export async function adminList(req, res) {
   sendPage(res, await service.adminListMeetings(req.valid.query), req.valid.query);

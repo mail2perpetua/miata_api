@@ -8,7 +8,7 @@ import { meetingPlatform, normalizeMeetingUrl } from './meetings.service.js';
 // Online classes. Each router is mounted inside its role namespace (behind authenticate + authorize):
 //   /api/professor — organisers manage their own meetings
 //   /api/student   — meetings of the student's batch, or shared with them
-//   /api/admin     — read-only monitoring
+//   /api/admin     — every meeting: monitor, schedule (the admin is the organiser), change, cancel, resend e-mails
 
 const meetingParams = z.object({ meetingId: id });
 const when = z.enum(['upcoming', 'past', 'cancelled']).optional();
@@ -42,14 +42,18 @@ const meetingSchema = z
 
 const sortKeys = ['starts_at', 'title', 'created_at'];
 
-export const professorMeetingRoutes = Router()
+/** Scheduling and changing classes: a professor for the batches they teach (their own meetings), an admin for any. */
+const organiserRoutes = () =>
+  Router()
+    .post('/meetings', validate({ body: meetingSchema }), ctrl.create)
+    .put('/meetings/:meetingId', validate({ params: meetingParams, body: meetingSchema }), ctrl.update)
+    .post('/meetings/:meetingId/cancel', validate({ params: meetingParams, body: z.object({ reason: optionalText(500) }) }), ctrl.cancel)
+    .post('/meetings/:meetingId/resend', validate({ params: meetingParams }), ctrl.resend)
+    .get('/meetings/batches/:batchId/students', validate({ params: z.object({ batchId: id }) }), ctrl.batchStudents);
+
+export const professorMeetingRoutes = organiserRoutes()
   .get('/meetings', validate({ query: listQuery(sortKeys, { when, batchId: id.optional() }) }), ctrl.professorList)
-  .post('/meetings', validate({ body: meetingSchema }), ctrl.create)
-  .get('/meetings/:meetingId', validate({ params: meetingParams }), ctrl.professorGet)
-  .put('/meetings/:meetingId', validate({ params: meetingParams, body: meetingSchema }), ctrl.update)
-  .post('/meetings/:meetingId/cancel', validate({ params: meetingParams, body: z.object({ reason: optionalText(500) }) }), ctrl.cancel)
-  .post('/meetings/:meetingId/resend', validate({ params: meetingParams }), ctrl.resend)
-  .get('/meetings/batches/:batchId/students', validate({ params: z.object({ batchId: id }) }), ctrl.batchStudents);
+  .get('/meetings/:meetingId', validate({ params: meetingParams }), ctrl.professorGet);
 
 export const studentMeetingRoutes = Router().get(
   '/meetings',
@@ -57,6 +61,6 @@ export const studentMeetingRoutes = Router().get(
   ctrl.studentList,
 );
 
-export const adminMeetingRoutes = Router()
+export const adminMeetingRoutes = organiserRoutes()
   .get('/meetings', validate({ query: listQuery(sortKeys, { when, batchId: id.optional(), professorId: id.optional() }) }), ctrl.adminList)
   .get('/meetings/:meetingId', validate({ params: meetingParams }), ctrl.adminGet);

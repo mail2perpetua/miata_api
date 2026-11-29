@@ -57,6 +57,23 @@ export const professorAssignmentPredicate = (alias, param) => `(CASE
 export const professorAssignmentVisiblePredicate = (alias, param) => `(${professorAssignmentPredicate(alias, param)}
   OR (${alias}.batch_id IS NULL AND ${professorBatchCoursePredicate(`${alias}.course_id`, param)}))`;
 
+/**
+ * Professor records a student's result (grade) in a module: the batch's professors for a batched enrolment, else the
+ * course's professors or the module's own — who reviews the student's work in that module.
+ */
+export const professorGradesPredicate = (studentIdExpr, courseIdExpr, moduleIdExpr, param) => `(CASE
+  WHEN enrolment_batch_id(${studentIdExpr}, ${courseIdExpr}) IS NULL THEN ${professorPlacementPredicate(courseIdExpr, moduleIdExpr, param)}
+  ELSE ${professorBatchPredicate(`enrolment_batch_id(${studentIdExpr}, ${courseIdExpr})`, param)} END)`;
+
+/**
+ * Professor manages a video aliased `alias`: one placed where they may place course-wide work (their course, or their
+ * module), or one restricted only to batches they teach.
+ */
+export const professorVideoPredicate = (alias, param) => `(${professorPlacementPredicate(`${alias}.course_id`, `${alias}.module_id`, param)}
+  OR (EXISTS (SELECT 1 FROM video_batches pvb WHERE pvb.video_id = ${alias}.id)
+      AND NOT EXISTS (SELECT 1 FROM video_batches pvb WHERE pvb.video_id = ${alias}.id
+                       AND NOT ${professorBatchPredicate('pvb.batch_id', param)})))`;
+
 /** Professor may review a submission (aliases `s` and `a`): the batch's professors for a batched enrolment, else whoever manages the assignment. */
 export const professorSubmissionPredicate = (sAlias, aAlias, param) => `(CASE
   WHEN enrolment_batch_id(${sAlias}.student_id, ${aAlias}.course_id) IS NULL THEN ${professorAssignmentPredicate(aAlias, param)}
@@ -83,6 +100,9 @@ export const studentModulePredicate = (moduleIdExpr, param) => `module_available
 
 /** Video aliased `alias` available to the student: neither it nor its module is restricted to other batches. */
 export const studentVideoPredicate = (alias, param) => `video_available_to(${alias}.id, ${alias}.module_id, ${param})`;
+
+/** Course material aliased `alias` is available to the student: course-wide or for their batch, in a module available to them. */
+export const studentMaterialPredicate = (alias, param) => `material_available_to(${alias}.batch_id, ${alias}.module_id, ${param})`;
 
 /** Assignment aliased `alias` is assigned to the student (course-wide, or for their batch / them). */
 export const assignmentAudiencePredicate = (alias, studentIdExpr) =>

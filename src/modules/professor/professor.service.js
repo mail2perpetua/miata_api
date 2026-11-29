@@ -7,6 +7,7 @@ import { notifyUsers } from '../../services/notification.service.js';
 import { attachProgress, progressByGroup } from '../../services/progress.service.js';
 import { classStats, moduleFaculty, sessionClass } from '../../services/sessions.service.js';
 import { getCompletionPolicy } from '../../services/settings.service.js';
+import { assertPlacement } from '../../services/placement.service.js';
 import { deleteStoredFile, recordUpload } from '../../services/storage.service.js';
 import * as assignments from '../../repositories/assignments.repository.js';
 import { batchEnrolments } from '../../repositories/batches.repository.js';
@@ -16,7 +17,8 @@ import * as submissions from '../../repositories/submissions.repository.js';
 import { upcomingForProfessor } from '../meetings/meetings.service.js';
 import * as repo from './professor.repository.js';
 
-const invalid = (field, message) => new AppError(422, 'VALIDATION_ERROR', message, { [field]: message });
+/** The professor whose scope applies, or null for an admin (who manages and reviews every course and batch). */
+const scopeOf = (actor) => (actor.role === 'professor' ? actor.id : null);
 
 export async function dashboard(professorId) {
   const [stats, students, assignmentRows, deadlines, activity, batchRows, meetings] = await Promise.all([
@@ -56,6 +58,7 @@ export async function listStudents(professorId, query) {
 
 export const listAssignments = (professorId, query) => repo.listAssignments(professorId, query);
 
+/** An assignment the professor may see (`professorId` null: an admin, any assignment), with its submission counts. */
 export async function getAssignment(professorId, assignmentId) {
   const assignment = await repo.findAssignmentInScope(professorId, assignmentId);
   if (!assignment) throw notFound('Assignment');
@@ -168,37 +171,7 @@ export async function setModuleStatus(professor, moduleId, status) {
 // Professors create, edit, publish ("assign") and delete assignments, but only where they also review:
 //   course-wide work: anywhere in a course they teach as a whole, or inside a module they are assigned to;
 //   batch work: in any course of a batch they are assigned to, for the whole batch or selected students of it.
-
-async function assertPlacement(professorId, { courseId, moduleId, batchId, studentIds }, db) {
-  const { rowCount } = await db.query('SELECT 1 FROM courses WHERE id = $1', [courseId]);
-  if (!rowCount) throw invalid('courseId', 'Select a valid course');
-  if (moduleId) {
-    const { rows } = await db.query('SELECT course_id FROM modules WHERE id = $1', [moduleId]);
-    if (rows[0]?.course_id !== courseId) throw invalid('moduleId', 'The module does not belong to the selected course');
-  }
-  const scope = await repo.placementScope(professorId, courseId, moduleId, db);
-  if (!scope.teaches_course) throw invalid('courseId', 'You can only add assignments to courses you teach');
-
-  if (!batchId) {
-    if (studentIds.length) throw invalid('studentIds', 'Choose a batch to assign work to selected students');
-    if (scope.can_place) return;
-    if (scope.teaches_through_batch) {
-      throw invalid('batchId', 'You teach this course through a batch. Choose the batch to assign this work to.');
-    }
-    throw invalid('moduleId', moduleId ? 'You can only add assignments to modules you teach' : 'Select one of the modules you teach');
-  }
-
-  const batch = await repo.batchPlacement(professorId, batchId, courseId, db);
-  if (!batch?.teaches_batch) throw invalid('batchId', 'You can only assign work to batches you teach');
-  if (!batch.is_active) throw invalid('batchId', `"${batch.name}" is inactive. Activate it before assigning new work.`);
-  if (!batch.takes_course) throw invalid('courseId', `"${batch.name}" does not take this course`);
-  if (moduleId && !(await repo.moduleAvailableToBatch(moduleId, batchId, db))) {
-    throw invalid('moduleId', 'This module is not available to the selected batch');
-  }
-  if (studentIds.length && (await repo.countBatchStudentsInCourse(batchId, courseId, studentIds, db)) !== studentIds.length) {
-    throw invalid('studentIds', 'Select students of this batch who are enrolled in the course');
-  }
-}
+// Admins do the same everywhere (services/placement.service.js). `actor` is the signed-in professor or admin.
 
 /** Notify the students an assignment has just been assigned to (on publishing, or when its audience grows). */
 async function notifyNewlyAssigned(assignment, previousStudentIds, db) {
@@ -227,43 +200,43 @@ async function detachFile(fileId, db) {
   return rows[0]?.storage_key ?? null;
 }
 
-export async function createAssignment(professor, data, file) {
+export async function createAssignment(actor, data, file) {
   const created = await withTransaction(async (db) => {
-    await assertPlacement(professor.id, data, db);
-    const attachment = file ? await recordUpload(file, 'attachment', professor.id, db) : null;
-    const row = await assignments.insertAssignment(data, attachment?.id ?? null, professor.id, db);
+    await assertPlacement(scopeOf(actor), data, db);
+    const attachment = file ? await recordUpload(file, 'attachment', actor.id, db) : null;
+    const row = await assignments.insertAssignment(data, attachment?.id ?? null, actor.id, db);
     if (data.batchId) await assignments.replaceRecipients(row.id, data.studentIds, db);
     await notifyNewlyAssigned(row, [], db);
     await logActivity(
       {
-        actorId: professor.id,
+        actorId: actor.id,
         action: 'assignment.created',
         entityType: 'assignment',
         entityId: row.id,
-        description: `${professor.full_name} created assignment "${row.title}"${row.is_published ? '' : ' (draft)'}`,
+        description: `${actor.full_name} created assignment "${row.title}"${row.is_published ? '' : ' (draft)'}`,
         metadata: { courseId: row.course_id, batchId: row.batch_id, studentIds: data.studentIds },
       },
       db,
     );
     return row;
   });
-  return getAssignment(professor.id, created.id);
+  return getAssignment(scopeOf(actor), created.id);
 }
 
-export async function updateAssignment(professor, id, data, file) {
+export async function updateAssignment(actor, id, data, file) {
   let staleKey = null;
   await withTransaction(async (db) => {
-    const existing = await repo.findAssignmentInScope(professor.id, id, db);
+    const existing = await repo.findAssignmentInScope(scopeOf(actor), id, db);
     assertManages(existing);
     if (await assignments.hasSubmissions(id, db)) {
       if (existing.course_id !== data.courseId) throw conflict('An assignment with submissions cannot be moved to another course');
       if (existing.batch_id !== data.batchId) throw conflict('An assignment with submissions cannot be moved to another batch');
     }
-    await assertPlacement(professor.id, data, db);
+    await assertPlacement(scopeOf(actor), data, db);
     const previousStudentIds = existing.is_published ? await assignments.audienceStudentIds(id, db) : [];
 
     let attachmentId = existing.attachment_file_id;
-    if (file) attachmentId = (await recordUpload(file, 'attachment', professor.id, db)).id;
+    if (file) attachmentId = (await recordUpload(file, 'attachment', actor.id, db)).id;
     else if (data.removeAttachment) attachmentId = null;
 
     const updated = await assignments.updateAssignment(id, data, attachmentId, db);
@@ -272,24 +245,24 @@ export async function updateAssignment(professor, id, data, file) {
     await notifyNewlyAssigned(updated, previousStudentIds, db);
     await logActivity(
       {
-        actorId: professor.id,
+        actorId: actor.id,
         action: 'assignment.updated',
         entityType: 'assignment',
         entityId: id,
-        description: `${professor.full_name} updated assignment "${updated.title}"`,
+        description: `${actor.full_name} updated assignment "${updated.title}"`,
       },
       db,
     );
   });
   if (staleKey) await deleteStoredFile(staleKey);
-  return getAssignment(professor.id, id);
+  return getAssignment(scopeOf(actor), id);
 }
 
 /** Assignments with submissions are part of student records: they can be unpublished, not deleted. */
-export async function deleteAssignment(professor, id) {
+export async function deleteAssignment(actor, id) {
   let staleKey = null;
   await withTransaction(async (db) => {
-    const existing = await repo.findAssignmentInScope(professor.id, id, db);
+    const existing = await repo.findAssignmentInScope(scopeOf(actor), id, db);
     assertManages(existing);
     if (await assignments.hasSubmissions(id, db))
       throw conflict('This assignment already has submissions. Unpublish it instead of deleting it.');
@@ -297,11 +270,11 @@ export async function deleteAssignment(professor, id) {
     staleKey = await detachFile(existing.attachment_file_id, db);
     await logActivity(
       {
-        actorId: professor.id,
+        actorId: actor.id,
         action: 'assignment.deleted',
         entityType: 'assignment',
         entityId: id,
-        description: `${professor.full_name} deleted assignment "${existing.title}"`,
+        description: `${actor.full_name} deleted assignment "${existing.title}"`,
       },
       db,
     );
@@ -311,10 +284,12 @@ export async function deleteAssignment(professor, id) {
 
 export const listSubmissions = (professorId, query) => submissions.listSubmissions(query, { scopeProfessorId: professorId });
 
-/** Out-of-scope submissions are reported as missing so their existence is not revealed. */
+/** Out-of-scope submissions are reported as missing so their existence is not revealed. `professorId` null: an admin. */
 async function requireSubmission(professorId, submissionId) {
-  if (!(await repo.canReviewSubmission(professorId, submissionId))) throw notFound('Submission');
-  return submissions.findSubmission(submissionId);
+  if (professorId && !(await repo.canReviewSubmission(professorId, submissionId))) throw notFound('Submission');
+  const submission = await submissions.findSubmission(submissionId);
+  if (!submission) throw notFound('Submission');
+  return submission;
 }
 
 export async function getSubmission(professorId, submissionId) {
@@ -326,8 +301,8 @@ export async function getSubmissionFile(professorId, submissionId) {
   return submissions.fileForSubmission(submissionId);
 }
 
-export async function startReview(professor, submissionId) {
-  await requireSubmission(professor.id, submissionId);
+export async function startReview(actor, submissionId) {
+  await requireSubmission(scopeOf(actor), submissionId);
   await withTransaction(async (db) => {
     const { rowCount } = await db.query(`UPDATE assignment_submissions SET status = 'in_review' WHERE id = $1 AND status = 'submitted'`, [
       submissionId,
@@ -335,27 +310,23 @@ export async function startReview(professor, submissionId) {
     if (rowCount) {
       await logActivity(
         {
-          actorId: professor.id,
+          actorId: actor.id,
           action: 'submission.review_started',
           entityType: 'submission',
           entityId: submissionId,
-          description: `${professor.full_name} started reviewing submission #${submissionId}`,
+          description: `${actor.full_name} started reviewing submission #${submissionId}`,
         },
         db,
       );
     }
   });
-  return getSubmission(professor.id, submissionId);
+  return getSubmission(scopeOf(actor), submissionId);
 }
 
-export async function addComment(professor, submissionId, body) {
-  const submission = await requireSubmission(professor.id, submissionId);
+export async function addComment(actor, submissionId, body) {
+  const submission = await requireSubmission(scopeOf(actor), submissionId);
   await withTransaction(async (db) => {
-    await db.query('INSERT INTO submission_comments (submission_id, author_id, body) VALUES ($1, $2, $3)', [
-      submissionId,
-      professor.id,
-      body,
-    ]);
+    await db.query('INSERT INTO submission_comments (submission_id, author_id, body) VALUES ($1, $2, $3)', [submissionId, actor.id, body]);
     await notifyUsers(
       [submission.student_id],
       {
@@ -368,24 +339,24 @@ export async function addComment(professor, submissionId, body) {
     );
     await logActivity(
       {
-        actorId: professor.id,
+        actorId: actor.id,
         action: 'submission.commented',
         entityType: 'submission',
         entityId: submissionId,
-        description: `${professor.full_name} commented on ${submission.student_name}'s "${submission.assignment_title}"`,
+        description: `${actor.full_name} commented on ${submission.student_name}'s "${submission.assignment_title}"`,
       },
       db,
     );
   });
-  return getSubmission(professor.id, submissionId);
+  return getSubmission(scopeOf(actor), submissionId);
 }
 
 /**
  * Mark the latest attempt Completed or Rework Required. A "completed" decision may satisfy the
  * course completion policy, so completion is evaluated afterwards (outside this transaction).
  */
-export async function review(professor, submissionId, { decision, feedback }) {
-  await requireSubmission(professor.id, submissionId);
+export async function review(actor, submissionId, { decision, feedback }) {
+  await requireSubmission(scopeOf(actor), submissionId);
   const submission = await withTransaction(async (db) => {
     const { rows } = await db.query(
       `SELECT s.*, a.title AS assignment_title, a.course_id,
@@ -402,11 +373,11 @@ export async function review(professor, submissionId, { decision, feedback }) {
     await db.query('UPDATE assignment_submissions SET status = $2, reviewed_at = now(), reviewed_by = $3 WHERE id = $1', [
       submissionId,
       decision,
-      professor.id,
+      actor.id,
     ]);
     await db.query('INSERT INTO assignment_reviews (submission_id, professor_id, decision, feedback) VALUES ($1, $2, $3, $4)', [
       submissionId,
-      professor.id,
+      actor.id,
       decision,
       feedback,
     ]);
@@ -422,11 +393,11 @@ export async function review(professor, submissionId, { decision, feedback }) {
     );
     await logActivity(
       {
-        actorId: professor.id,
+        actorId: actor.id,
         action: `submission.${decision}`,
         entityType: 'submission',
         entityId: submissionId,
-        description: `${professor.full_name} marked "${s.assignment_title}" attempt ${s.attempt_no} as ${decision === 'completed' ? 'Completed' : 'Rework Required'}`,
+        description: `${actor.full_name} marked "${s.assignment_title}" attempt ${s.attempt_no} as ${decision === 'completed' ? 'Completed' : 'Rework Required'}`,
         metadata: { studentId: s.student_id },
       },
       db,
@@ -436,7 +407,7 @@ export async function review(professor, submissionId, { decision, feedback }) {
 
   const completion =
     decision === 'completed'
-      ? await evaluateCourseCompletion(submission.student_id, submission.course_id, { actorId: professor.id })
+      ? await evaluateCourseCompletion(submission.student_id, submission.course_id, { actorId: actor.id })
       : { completed: false };
-  return { submission: await getSubmission(professor.id, submissionId), courseCompleted: completion.completed };
+  return { submission: await getSubmission(scopeOf(actor), submissionId), courseCompleted: completion.completed };
 }

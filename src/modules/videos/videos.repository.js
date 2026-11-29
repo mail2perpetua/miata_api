@@ -1,6 +1,10 @@
-import { pool } from '../../../config/db.js';
-import { availabilityColumn } from '../../../repositories/batches.repository.js';
-import { limitOffset, orderBy, paged, SqlBuilder } from '../../../utils/sql.js';
+import { pool } from '../../config/db.js';
+import { availabilityColumn } from '../../repositories/batches.repository.js';
+import { professorCoursePredicate, professorVideoPredicate } from '../../repositories/scope.js';
+import { limitOffset, orderBy, paged, SqlBuilder } from '../../utils/sql.js';
+
+// Manager queries take `professorId`: a professor sees the videos of the courses they see and manages those in their
+// scope (repositories/scope.js, professorVideoPredicate); `null` means an admin, who sees and manages every video.
 
 const COLUMNS = `v.*, c.title AS course_title, m.title AS module_title, l.title AS lesson_title,
   f.original_name AS file_name, f.size_bytes AS file_size, f.mime_type,
@@ -17,9 +21,13 @@ const FROM = `FROM videos v
 
 const SORTS = { title: 'v.title', created_at: 'v.created_at', position: 'v.position' };
 
+const canManage = (p) => (p ? professorVideoPredicate('v', p) : 'TRUE');
+
 /** All videos, or with `batchId` those the batch has: in its courses and not restricted (directly or by module) to other batches. */
-export async function listVideos({ page, pageSize, search, sort, order, courseId, moduleId, batchId, published }) {
+export async function listVideos(professorId, { page, pageSize, search, sort, order, courseId, moduleId, batchId, published }) {
   const q = new SqlBuilder();
+  const p = professorId ? q.param(professorId) : null;
+  if (p) q.where(professorCoursePredicate('v.course_id', p));
   q.search(search, ['v.title', 'c.title', 'm.title']);
   if (courseId) q.where(`v.course_id = ${q.param(courseId)}`);
   if (moduleId) q.where(`v.module_id = ${q.param(moduleId)}`);
@@ -34,15 +42,30 @@ export async function listVideos({ page, pageSize, search, sort, order, courseId
   }
   return paged(
     pool,
-    `SELECT ${COLUMNS}, count(*) OVER () AS total_count ${FROM} ${q.whereClause()}
+    `SELECT ${COLUMNS}, ${canManage(p)} AS can_manage, count(*) OVER () AS total_count ${FROM} ${q.whereClause()}
      ${orderBy(sort, order, SORTS, 'created_at')} ${limitOffset(q, { page, pageSize })}`,
     q.params,
   );
 }
 
-export async function findVideo(id, db = pool) {
-  const { rows } = await db.query(`SELECT ${COLUMNS}, f.storage_key ${FROM} WHERE v.id = $1`, [id]);
+/** One video (null when missing or, for a professor, outside the courses they see). */
+export async function findVideo(id, db = pool, professorId = null) {
+  const p = professorId ? '$2' : null;
+  const { rows } = await db.query(
+    `SELECT ${COLUMNS}, ${canManage(p)} AS can_manage, f.storage_key ${FROM}
+      WHERE v.id = $1${p ? ` AND ${professorCoursePredicate('v.course_id', p)}` : ''}`,
+    p ? [id, professorId] : [id],
+  );
   return rows[0] || null;
+}
+
+/** How many of `batchIds` the professor teaches. */
+export async function countTaughtBatches(professorId, batchIds, db = pool) {
+  const { rows } = await db.query(
+    'SELECT count(*)::int AS n FROM batch_professors WHERE professor_id = $1 AND batch_id = ANY($2::bigint[])',
+    [professorId, batchIds],
+  );
+  return rows[0].n;
 }
 
 export async function insertVideo(data, fileId, userId, db) {

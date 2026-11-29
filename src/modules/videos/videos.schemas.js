@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { boolish, id, idList, listQuery, optionalId, optionalText, requiredText } from '../../../validators/common.js';
+import { boolish, id, idList, listQuery, optionalId, optionalText, requiredText } from '../../validators/common.js';
 
 const placement = {
   courseId: id,
@@ -10,7 +10,7 @@ const placement = {
 const details = {
   title: requiredText(200, 'Title'),
   description: optionalText(5000),
-  // Read from the file's metadata in the browser at upload time; editable by the admin.
+  // Read from the file's metadata in the browser at upload time; editable. MP4 durations are read from the file.
   durationSeconds: z.coerce
     .number({ error: 'Duration is required' })
     .int()

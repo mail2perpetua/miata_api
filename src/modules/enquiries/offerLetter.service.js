@@ -11,20 +11,25 @@ import { offerLetterEmail } from '../../services/email.templates.js';
 import { getFeeSettings } from '../../services/settings.service.js';
 import { deleteStoredFile, resolveStoragePath, STORAGE_DIRS } from '../../services/storage.service.js';
 import * as enquiries from './enquiries.repository.js';
-import { INSTITUTION, OFFER_DEFAULTS } from './offerLetter.content.js';
+import { INSTITUTION, OFFER_DEFAULTS, OFFER_TYPE_LABEL } from './offerLetter.content.js';
 import { renderOfferLetterPdf } from './offerLetter.pdf.js';
 import { latestApplicationByEmail } from '../applications/applications.repository.js';
 import { STUDY_MODE_LABEL } from '../applications/applications.schemas.js';
 import * as repo from './offerLetter.repository.js';
 
-// Conditional offer letters (Admin → Enquiries). Lifecycle: pending (no row) → generated (details saved, PDF can be
+// Offer letters (Admin → Enquiries): an enquiry can have a Conditional letter and an Unconditional letter, each with its
+// own reference number, status and e-mail. Lifecycle of each: pending (no row) → generated (details saved, PDF can be
 // previewed) → sent (e-mailed with the PDF attached). Editing a sent letter makes it "generated" until it is re-sent.
 
 // ─── Shapes ─────────────────────────────────────────────────────────────
 
+/** "Conditional offer letter" / "Unconditional offer letter", as notes and the activity log name it. */
+const letterName = (type) => `${OFFER_TYPE_LABEL[type]} offer letter`;
+
 /** The letter fields used by the PDF and the e-mail, from a stored row. */
 export function letterData(row) {
   return {
+    type: row.letter_type,
     referenceNumber: row.reference_number,
     letterDate: row.letter_date,
     studentName: row.student_name,
@@ -63,7 +68,11 @@ export function addDuration(isoDate, value, unit) {
   return new Date(Date.UTC(y, m - 1 + months, Math.min(d, lastDay))).toISOString().slice(0, 10);
 }
 
-/** 'MIATA_Offer_Letter_MIATA-2026-1011_Priya_Sharma.pdf' (ASCII only, for every mail client). */
+/**
+ * 'MIATA_Offer_Letter_MIATA-2026-1011_Priya_Sharma.pdf' for a conditional letter,
+ * 'MIATA_Unconditional_Offer_Letter_MIATA-2026-1012_Priya_Sharma.pdf' for an unconditional one (ASCII only, for every
+ * mail client).
+ */
 export function offerLetterFileName(row) {
   const name = row.student_name
     .normalize('NFKD')
@@ -71,7 +80,8 @@ export function offerLetterFileName(row) {
     .replace(/[^A-Za-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 60);
-  return `MIATA_Offer_Letter_${row.reference_number}${name ? `_${name}` : ''}.pdf`;
+  const prefix = row.letter_type === 'unconditional' ? 'MIATA_Unconditional_Offer_Letter' : 'MIATA_Offer_Letter';
+  return `${prefix}_${row.reference_number}${name ? `_${name}` : ''}.pdf`;
 }
 
 // ─── Prefill ────────────────────────────────────────────────────────────
@@ -146,19 +156,39 @@ async function buildDraft(enquiry, courses) {
 }
 
 const draftFromRow = (row) => {
-  const { referenceNumber: _ref, letterDate: _date, ...draft } = letterData(row);
+  const { type: _type, referenceNumber: _ref, letterDate: _date, ...draft } = letterData(row);
   return draft;
 };
 
+/** The unconditional letter prints no payment terms, so its draft and saved details have no deposit or discount. */
+const withoutPaymentTerms = (details) => ({ ...details, depositAmount: null, fullPaymentDiscount: null });
+
+/**
+ * The first draft of a letter type. An unconditional letter starts from the enquiry's conditional letter when there is
+ * one (the student, programme, dates and fee the student was already offered); otherwise from what MIATA knows.
+ */
+async function firstDraft(enquiry, type, courses) {
+  if (type !== 'unconditional') return buildDraft(enquiry, courses);
+  const conditional = await repo.findOfferLetter(enquiry.id, 'conditional');
+  const { draft, prefilledFrom } = conditional
+    ? { draft: draftFromRow(conditional), prefilledFrom: ['conditional offer letter'] }
+    : await buildDraft(enquiry, courses);
+  return { draft: withoutPaymentTerms(draft), prefilledFrom };
+}
+
 // ─── Read ───────────────────────────────────────────────────────────────
 
-/** Everything the admin's offer letter dialog needs: the stored letter (if any), a draft, courses and e-mail state. */
-export async function getOfferLetter(enquiryId) {
+/**
+ * Everything the admin's dialog for one letter type needs: the stored letter (if any), a draft, courses and e-mail
+ * state.
+ */
+export async function getOfferLetter(enquiryId, type) {
   const enquiry = await enquiries.findEnquiry(enquiryId);
   if (!enquiry) throw notFound('Enquiry');
-  const [row, courses] = await Promise.all([repo.findOfferLetter(enquiryId), repo.offerCourses()]);
-  const { draft, prefilledFrom } = row ? { draft: draftFromRow(row), prefilledFrom: [] } : await buildDraft(enquiry, courses);
+  const [row, courses] = await Promise.all([repo.findOfferLetter(enquiryId, type), repo.offerCourses()]);
+  const { draft, prefilledFrom } = row ? { draft: draftFromRow(row), prefilledFrom: [] } : await firstDraft(enquiry, type, courses);
   return {
+    type,
     enquiry: { id: enquiry.id, name: enquiry.name, email: enquiry.email, phone: enquiry.phone, courseInterest: enquiry.course_interest },
     offerLetter: presentOfferLetter(row),
     draft,
@@ -174,9 +204,9 @@ export async function getOfferLetter(enquiryId) {
 }
 
 /** The PDF: the stored copy of exactly what was e-mailed while the letter is "sent", otherwise freshly rendered. */
-export async function offerLetterPdf(enquiryId) {
-  const row = await repo.findOfferLetter(enquiryId);
-  if (!row) throw notFound('Offer letter');
+export async function offerLetterPdf(enquiryId, type) {
+  const row = await repo.findOfferLetter(enquiryId, type);
+  if (!row) throw notFound(letterName(type));
   if (row.status === 'sent' && row.sent_pdf_key) {
     try {
       return { pdf: await fs.readFile(resolveStoragePath(row.sent_pdf_key)), fileName: offerLetterFileName(row) };
@@ -191,22 +221,24 @@ export async function offerLetterPdf(enquiryId) {
 // ─── Generate ───────────────────────────────────────────────────────────
 
 /** Save the letter's details (first time: assign the reference number). The letter is dated today. */
-export async function saveOfferLetter(enquiryId, details, actor) {
+export async function saveOfferLetter(enquiryId, type, details, actor) {
   if (details.courseId && !(await repo.courseExists(details.courseId))) {
     throw new AppError(422, 'VALIDATION_ERROR', 'Please correct the highlighted fields', { courseId: 'This course no longer exists' });
   }
+  const printed = type === 'unconditional' ? withoutPaymentTerms(details) : details;
+  const name = letterName(type);
   await withTransaction(async (db) => {
     if (!(await repo.lockEnquiry(enquiryId, db))) throw notFound('Enquiry');
-    const existing = await repo.findOfferLetter(enquiryId, db);
+    const existing = await repo.findOfferLetter(enquiryId, type, db);
     if (repo.isSending(existing)) throw conflict('This offer letter is being sent right now. Try again in a moment.');
     const options = { letterDate: today(), actorId: actor.id };
     const row = existing
-      ? await repo.updateOfferLetter(existing.id, details, options, db)
-      : await repo.insertOfferLetter(enquiryId, details, options, db);
+      ? await repo.updateOfferLetter(existing.id, printed, options, db)
+      : await repo.insertOfferLetter(enquiryId, type, printed, options, db);
     const ref = row.reference_number;
-    if (!existing) await enquiries.insertNote(enquiryId, actor.id, `Conditional offer letter ${ref} generated`, db);
+    if (!existing) await enquiries.insertNote(enquiryId, actor.id, `${name} ${ref} generated`, db);
     else if (existing.status === 'sent') {
-      await enquiries.insertNote(enquiryId, actor.id, `Conditional offer letter ${ref} updated after it was sent — send it again`, db);
+      await enquiries.insertNote(enquiryId, actor.id, `${name} ${ref} updated after it was sent — send it again`, db);
     }
     await logActivity(
       {
@@ -214,13 +246,13 @@ export async function saveOfferLetter(enquiryId, details, actor) {
         action: existing ? 'enquiry.offer_letter_updated' : 'enquiry.offer_letter_generated',
         entityType: 'enquiry',
         entityId: enquiryId,
-        description: `Conditional offer letter ${ref} ${existing ? 'updated' : 'generated'} for ${row.student_name}`,
-        metadata: { referenceNumber: ref, courseTitle: row.course_title },
+        description: `${name} ${ref} ${existing ? 'updated' : 'generated'} for ${row.student_name}`,
+        metadata: { referenceNumber: ref, letterType: type, courseTitle: row.course_title },
       },
       db,
     );
   });
-  return getOfferLetter(enquiryId);
+  return getOfferLetter(enquiryId, type);
 }
 
 // ─── Send ───────────────────────────────────────────────────────────────
@@ -238,10 +270,10 @@ async function storeSentCopy(pdf) {
  * server accepted it; otherwise the letter keeps its status and the error is shown to the admin.
  * Returns the dialog data plus `delivery: { status, error }`.
  */
-export async function sendOfferLetter(enquiryId, actor) {
+export async function sendOfferLetter(enquiryId, type, actor) {
   const enquiry = await enquiries.findEnquiry(enquiryId);
   if (!enquiry) throw notFound('Enquiry');
-  if (!(await repo.findOfferLetter(enquiryId))) throw conflict('Generate the offer letter before sending it');
+  if (!(await repo.findOfferLetter(enquiryId, type))) throw conflict(`Generate the ${letterName(type).toLowerCase()} before sending it`);
   if (!isEmailConfigured()) {
     throw new AppError(
       409,
@@ -249,8 +281,9 @@ export async function sendOfferLetter(enquiryId, actor) {
       'E-mail is not configured on the server (SMTP settings in miata_api/.env), so the letter cannot be sent.',
     );
   }
-  const claimed = await repo.claimForSending(enquiryId);
+  const claimed = await repo.claimForSending(enquiryId, type);
   if (!claimed) throw conflict('This offer letter is already being sent');
+  const name = letterName(type);
 
   const letter = letterData(claimed);
   let result;
@@ -269,20 +302,15 @@ export async function sendOfferLetter(enquiryId, actor) {
       });
       await withTransaction(async (db) => {
         await repo.markSent(claimed.id, { to: enquiry.email, actorId: actor.id, pdfKey: key }, db);
-        await enquiries.insertNote(
-          enquiryId,
-          actor.id,
-          `Conditional offer letter ${letter.referenceNumber} e-mailed to ${enquiry.email}`,
-          db,
-        );
+        await enquiries.insertNote(enquiryId, actor.id, `${name} ${letter.referenceNumber} e-mailed to ${enquiry.email}`, db);
         await logActivity(
           {
             actorId: actor.id,
             action: 'enquiry.offer_letter_sent',
             entityType: 'enquiry',
             entityId: enquiryId,
-            description: `Conditional offer letter ${letter.referenceNumber} sent to ${letter.studentName}`,
-            metadata: { referenceNumber: letter.referenceNumber, to: enquiry.email },
+            description: `${name} ${letter.referenceNumber} sent to ${letter.studentName}`,
+            metadata: { referenceNumber: letter.referenceNumber, letterType: type, to: enquiry.email },
           },
           db,
         );
@@ -295,5 +323,5 @@ export async function sendOfferLetter(enquiryId, actor) {
     await repo.markSendFailed(claimed.id, { status: 'failed', error: err.message }).catch(() => {});
     throw err;
   }
-  return { ...(await getOfferLetter(enquiryId)), delivery: { status: result.status, error: result.error ?? null } };
+  return { ...(await getOfferLetter(enquiryId, type)), delivery: { status: result.status, error: result.error ?? null } };
 }

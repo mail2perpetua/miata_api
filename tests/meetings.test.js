@@ -306,7 +306,7 @@ describe('scheduling online classes', () => {
     assert.equal(rows.length, 0, 'one row per notification');
   });
 
-  it('lets admins monitor every meeting (read-only), with recipient addresses', async () => {
+  it('lets admins monitor every meeting, with recipient addresses', async () => {
     const list = await api().get('/api/admin/meetings?when=cancelled').set(admin.auth);
     assert.equal(list.status, 200);
     assert.deepEqual(
@@ -315,7 +315,12 @@ describe('scheduling online classes', () => {
     );
     const detail = await api().get(`/api/admin/meetings/${meeting.id}`).set(admin.auth);
     assert.equal(detail.body.data.recipients[0].email, s1.user.email);
-    assert.equal((await api().post('/api/admin/meetings').set(admin.auth).send(meetingBody())).status, 404);
+    // Admins schedule classes too (tests/teaching-content.test.js); the same link rules apply.
+    const badLink = await api()
+      .post('/api/admin/meetings')
+      .set(admin.auth)
+      .send(meetingBody({ meetingUrl: 'https://example.com/x' }));
+    assert.equal(badLink.status, 422);
     assert.equal((await api().get('/api/admin/meetings').set(prof.auth)).status, 403);
     assert.equal((await api().get('/api/student/meetings').set(prof.auth)).status, 403);
   });

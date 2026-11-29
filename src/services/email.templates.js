@@ -1,10 +1,13 @@
 import { env } from '../config/env.js';
 import {
+  CONDITIONS_MET,
   INSTITUTION,
   PAYMENT_WINDOW,
   SIGNATORY,
+  TRAINING_DATES_PARAGRAPH,
   feeFigures,
   formatLetterDate,
+  isUnconditional,
   programmeName,
 } from '../modules/enquiries/offerLetter.content.js';
 
@@ -21,7 +24,7 @@ const layout = (title, bodyHtml) => `<!doctype html>
         ${bodyHtml}
       </td></tr>
       <tr><td style="padding:16px 28px;background:#f4f7fb;font-size:12px;color:#6b7a90">
-        Medical Imaging Accredited Training Academy · Level 3, Queen St, Melbourne VIC 3000
+        Medical Imaging Accredited Training Academy · Level 3, 51 Queen St, Melbourne VIC 3000
       </td></tr>
     </table>
   </td></tr></table>
@@ -195,13 +198,15 @@ export function meetingEmail(kind, { meeting, student, changes = [] }) {
   return { subject: `${heading}: ${meeting.title} (${when.short})`, text, html };
 }
 
-// ─── Conditional offer letter ───────────────────────────────────────────
+// ─── Offer letters ──────────────────────────────────────────────────────
 
 /**
- * The e-mail that carries a Conditional Letter of Offer (the PDF is attached by the caller). `letter` uses the camelCase
- * letter fields (see offerLetter.service.js letterData()).
+ * The e-mail that carries a Letter of Offer (the PDF is attached by the caller): the Conditional one, or the
+ * Unconditional one when `letter.type` is 'unconditional'. `letter` uses the camelCase letter fields (see
+ * offerLetter.service.js letterData()).
  */
 export function offerLetterEmail(letter) {
+  if (isUnconditional(letter)) return unconditionalOfferLetterEmail(letter);
   const f = feeFigures(letter);
   const ref = letter.referenceNumber;
   const summary = [
@@ -253,6 +258,50 @@ export function offerLetterEmail(letter) {
      <p style="font-size:14px;line-height:1.6;margin-top:20px">Warm regards,<br><strong>${escapeHtml(signOff[0])}</strong><br>${escapeHtml(signOff[1])}<br><span style="color:#6b7a90">${escapeHtml(signOff[2])}</span></p>`,
   );
   return { subject: `Conditional Offer of Admission – ${letter.courseTitle} | MIATA (Ref. ${ref})`, text, html };
+}
+
+/** The Unconditional letter's e-mail: the offer, its programme details and conditions (all met). No payment steps. */
+function unconditionalOfferLetterEmail(letter) {
+  const f = feeFigures(letter);
+  const ref = letter.referenceNumber;
+  const summary = [
+    ['Reference number', ref],
+    ['Programme', letter.courseTitle],
+    ...(letter.studyMode ? [['Mode of study', letter.studyMode]] : []),
+    ['Course start date', formatLetterDate(letter.startDate)],
+    ['Expected end date', formatLetterDate(letter.endDate)],
+    ['Total tuition fee', f.money(f.fee)],
+    ['Conditions', CONDITIONS_MET],
+  ];
+  const intro = `Congratulations! ${INSTITUTION.name} is pleased to confirm that you have received an Unconditional Offer of Admission to the ${programmeName(letter.courseTitle)}, starting on ${formatLetterDate(letter.startDate)}.`;
+  const attached =
+    'Your Unconditional Letter of Offer is attached to this e-mail as a PDF. Please read it carefully and keep it for your records.';
+  const help = `If you have any questions, simply reply to this e-mail or contact the Admissions Office at ${SIGNATORY.email} or ${SIGNATORY.phone}.`;
+  const signOff = [SIGNATORY.name, SIGNATORY.title, INSTITUTION.name];
+
+  const text = [
+    `Dear ${letter.studentName},`,
+    intro,
+    attached,
+    `Your offer\n${detailText(summary)}`,
+    TRAINING_DATES_PARAGRAPH,
+    help,
+    'We look forward to welcoming you to MIATA.',
+    `Warm regards,\n${signOff.join('\n')}`,
+  ].join('\n\n');
+
+  const html = layout(
+    'Your Unconditional Offer of Admission',
+    `${paragraph(`Dear ${letter.studentName},`)}
+     ${paragraph(intro)}
+     ${paragraph(attached)}
+     <div style="background:#f8f5ec;border-left:3px solid #c9a033;border-radius:8px;padding:8px 12px;margin:18px 0">${detailTable(summary)}</div>
+     ${paragraph(TRAINING_DATES_PARAGRAPH)}
+     ${paragraph(help)}
+     ${paragraph('We look forward to welcoming you to MIATA.')}
+     <p style="font-size:14px;line-height:1.6;margin-top:20px">Warm regards,<br><strong>${escapeHtml(signOff[0])}</strong><br>${escapeHtml(signOff[1])}<br><span style="color:#6b7a90">${escapeHtml(signOff[2])}</span></p>`,
+  );
+  return { subject: `Unconditional Offer of Admission – ${letter.courseTitle} | MIATA (Ref. ${ref})`, text, html };
 }
 
 // ─── Online applications (website Apply Now form) ───────────────────────

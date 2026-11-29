@@ -6,7 +6,8 @@ import { addDays, isoWeekday, today, zonedInstant } from '../utils/dates.js';
 // teaches on a named day teaches on that day of the week. A lecturer on "a weekday" or "a mutually agreed day" has no
 // fixed date, so the class carries the week instead (window_start … window_end). Lecturer times are wall-clock times in
 // APP_TIMEZONE. A session is completed once it is over — by its end time, else its date, else its week — and is never
-// cancelled (online classes are; see the student schedule).
+// cancelled (online classes are; see the student schedule). A session with a class link (migration 024) is held online,
+// in that Google Meet / Zoom / Teams class; its recording link, when set, is shared with it.
 
 const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const MINUTE = 60_000;
@@ -51,7 +52,7 @@ export function sessionClass(row, now = Date.now(), todayIso = today()) {
     key: `session-${row.id}`,
     id: row.id,
     kind: 'session',
-    mode: 'offline',
+    mode: row.meeting_url ? 'online' : 'offline',
     status: sessionStatus(when, now, todayIso),
     topic: row.title,
     details: row.content,
@@ -69,8 +70,9 @@ export function sessionClass(row, now = Date.now(), todayIso = today()) {
     lecturer_id: row.lecturer_id,
     lecturer_name: row.lecturer_name ?? row.professor?.full_name ?? null,
     professor: row.professor,
-    platform: null,
-    meeting_url: null,
+    platform: row.meeting_platform ?? null,
+    meeting_url: row.meeting_url ?? null,
+    recording_url: row.recording_url ?? null,
     cancel_reason: null,
     batch_name: null,
   };

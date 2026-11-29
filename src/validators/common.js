@@ -62,6 +62,13 @@ export const idList = (max = 500) =>
     .transform((ids) => [...new Set(ids)]);
 
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+
+/** A real calendar day ('2026-02-31' is refused here rather than by the database). */
+export const calendarDay = isoDate.refine((d) => {
+  const parsed = new Date(`${d}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === d;
+}, 'Enter a valid date');
+
 export const isoDateTime = z.iso.datetime({ offset: true });
 
 /** Standard list query: page, pageSize, search, sort, order. Extend with endpoint-specific filters. */

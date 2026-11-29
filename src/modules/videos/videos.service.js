@@ -1,15 +1,21 @@
-import { withTransaction } from '../../../config/db.js';
-import { AppError, conflict, notFound } from '../../../utils/AppError.js';
-import { logActivity } from '../../../services/activity.service.js';
-import { notifyUsers } from '../../../services/notification.service.js';
-import { deleteStoredFile, recordUpload } from '../../../services/storage.service.js';
-import { videoStreamUrl } from '../../../services/videoAccess.service.js';
-import { replaceAvailability } from '../../../repositories/batches.repository.js';
-import { readMp4Duration } from '../../../utils/mp4.js';
-import { assertAvailabilityBatches } from '../batches/batches.service.js';
+import { withTransaction } from '../../config/db.js';
+import { AppError, conflict, forbidden, notFound } from '../../utils/AppError.js';
+import { logActivity } from '../../services/activity.service.js';
+import { notifyUsers } from '../../services/notification.service.js';
+import { deleteStoredFile, recordUpload } from '../../services/storage.service.js';
+import { videoStreamUrl } from '../../services/videoAccess.service.js';
+import { replaceAvailability } from '../../repositories/batches.repository.js';
+import { readMp4Duration } from '../../utils/mp4.js';
+import { assertAvailabilityBatches } from '../admin/batches/batches.service.js';
+import { placementScope } from '../professor/professor.repository.js';
 import * as repo from './videos.repository.js';
 
+// Videos, uploaded and managed by admins (every course) and professors. A professor manages a video placed where they may
+// place course-wide work (a course they teach as a whole, or a module they teach), or one restricted only to batches they
+// teach; they see the videos of every course they see.
+
 const invalid = (field, message) => new AppError(422, 'VALIDATION_ERROR', message, { [field]: message });
+const scopeOf = (actor) => (actor.role === 'professor' ? actor.id : null);
 
 /** Course → module → lesson must be consistent. A lesson implies its module. */
 async function resolvePlacement(data, db) {
@@ -29,6 +35,28 @@ async function resolvePlacement(data, db) {
     if (rows[0]?.course_id !== data.courseId) throw invalid('moduleId', 'The module does not belong to the selected course');
   }
   return { ...data, moduleId };
+}
+
+/**
+ * Where a professor may put a video: anywhere they may place course-wide work (and restrict it to any of the course's
+ * batches), or — teaching the course through batches — restricted to batches they teach. Admins: anywhere.
+ */
+async function assertProfessorPlacement(actor, { courseId, moduleId }, batchIds, db) {
+  const professorId = scopeOf(actor);
+  if (!professorId) return;
+  const scope = await placementScope(professorId, courseId, moduleId, db);
+  if (!scope.teaches_course) throw invalid('courseId', 'You can only add videos to courses you teach');
+  if (scope.can_place) return;
+  if (batchIds.length) {
+    if ((await repo.countTaughtBatches(professorId, batchIds, db)) !== batchIds.length) {
+      throw invalid('batchIds', 'You can only make videos available to batches you teach');
+    }
+    return;
+  }
+  if (scope.teaches_through_batch) {
+    throw invalid('batchIds', 'You teach this course through a batch. Choose the batch(es) this video is for.');
+  }
+  throw invalid('moduleId', moduleId ? 'You can only add videos to modules you teach' : 'Select one of the modules you teach');
 }
 
 /** Restrict the video to some batches (validated against its course); an empty list makes it available to every batch. */
@@ -55,12 +83,21 @@ function withoutStorageKey(video) {
   return rest;
 }
 
-export const listVideos = (query) => repo.listVideos(query);
+export const listVideos = (actor, query) => repo.listVideos(scopeOf(actor), query);
 
-export async function getVideo(id) {
-  const video = await repo.findVideo(id);
+export async function getVideo(actor, id) {
+  const video = await repo.findVideo(id, undefined, scopeOf(actor));
   if (!video) throw notFound('Video');
   return withoutStorageKey(video);
+}
+
+/** A video the actor may change: 404 outside what they see, 403 when they see it but it is not theirs to manage. */
+async function requireManaged(actor, id, db) {
+  const video = await repo.findVideo(id, db, scopeOf(actor));
+  if (!video) throw notFound('Video');
+  if (!video.can_manage)
+    throw forbidden('This video is managed by the course’s professors or an admin. You can watch it, but not change it.');
+  return video;
 }
 
 export async function uploadVideo(data, file, actor) {
@@ -69,6 +106,7 @@ export async function uploadVideo(data, file, actor) {
   const durationSeconds = measured ? Math.max(1, Math.round(measured)) : data.durationSeconds;
   const video = await withTransaction(async (db) => {
     const placed = await resolvePlacement({ ...data, durationSeconds }, db);
+    await assertProfessorPlacement(actor, placed, data.batchIds ?? [], db);
     const stored = await recordUpload(file, 'video', actor.id, db);
     const created = await repo.insertVideo(placed, stored.id, actor.id, db);
     await saveAvailability(created.id, created.course_id, data.batchIds ?? [], db);
@@ -79,40 +117,40 @@ export async function uploadVideo(data, file, actor) {
         action: 'video.uploaded',
         entityType: 'video',
         entityId: created.id,
-        description: `Video "${created.title}" uploaded`,
+        description: `Video "${created.title}" uploaded${actor.role === 'professor' ? ` by ${actor.full_name}` : ''}`,
         metadata: { courseId: created.course_id, sizeBytes: stored.size_bytes },
       },
       db,
     );
     return created;
   });
-  return getVideo(video.id);
+  return getVideo(actor, video.id);
 }
 
 export async function updateVideo(id, data, actor) {
   await withTransaction(async (db) => {
-    const existing = await repo.findVideo(id, db);
-    if (!existing) throw notFound('Video');
+    const existing = await requireManaged(actor, id, db);
     if (existing.course_id !== data.courseId && (await repo.hasProgress(id, db))) {
       throw conflict('Students have already watched this video, so it cannot be moved to another course');
     }
     const placed = await resolvePlacement(data, db);
-    const updated = await repo.updateVideo(id, placed, db);
     // Kept as is when not sent; re-checked either way, since the course may have changed.
-    await saveAvailability(id, updated.course_id, data.batchIds ?? existing.batches.map((b) => b.id), db);
+    const batchIds = data.batchIds ?? existing.batches.map((b) => b.id);
+    await assertProfessorPlacement(actor, placed, batchIds, db);
+    const updated = await repo.updateVideo(id, placed, db);
+    await saveAvailability(id, updated.course_id, batchIds, db);
     if (updated.is_published && !existing.is_published) await notifyPublished(updated, db);
     await logActivity(
       { actorId: actor.id, action: 'video.updated', entityType: 'video', entityId: id, description: `Video "${updated.title}" updated` },
       db,
     );
   });
-  return getVideo(id);
+  return getVideo(actor, id);
 }
 
 export async function setPublished(id, isPublished, actor) {
   await withTransaction(async (db) => {
-    const existing = await repo.findVideo(id, db);
-    if (!existing) throw notFound('Video');
+    const existing = await requireManaged(actor, id, db);
     const updated = await repo.setPublished(id, isPublished, db);
     if (isPublished && !existing.is_published) await notifyPublished(updated, db);
     await logActivity(
@@ -126,13 +164,12 @@ export async function setPublished(id, isPublished, actor) {
       db,
     );
   });
-  return getVideo(id);
+  return getVideo(actor, id);
 }
 
 export async function deleteVideo(id, actor) {
   const storageKey = await withTransaction(async (db) => {
-    const video = await repo.findVideo(id, db);
-    if (!video) throw notFound('Video');
+    const video = await requireManaged(actor, id, db);
     const key = await repo.deleteVideo(video, db);
     await logActivity(
       {
@@ -151,6 +188,6 @@ export async function deleteVideo(id, actor) {
 }
 
 export async function previewUrl(id, user) {
-  await getVideo(id);
+  await getVideo(user, id);
   return videoStreamUrl(user, id);
 }

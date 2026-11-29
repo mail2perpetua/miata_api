@@ -48,6 +48,7 @@ function onlineClass(row, now) {
     professor: row.professor,
     platform: row.platform,
     meeting_url: row.meeting_url,
+    recording_url: null,
     cancel_reason: row.cancel_reason,
     batch_name: row.batch_name,
   };

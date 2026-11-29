@@ -3,7 +3,7 @@ import { limitOffset, orderBy, paged, SqlBuilder } from '../../../utils/sql.js';
 import { AUDIENCE_COLUMNS, AUDIENCE_JOIN, SUBMISSION_COUNTS, submissionCounts } from '../../../repositories/assignments.repository.js';
 import { studentInBatchPredicate } from '../../../repositories/scope.js';
 
-// Read-only: assignments are created and edited by professors (see modules/professor).
+// Admin lists and details. Assignments are written by professors and admins (modules/professor/professor.service.js).
 
 const SORTS = { title: 'a.title', due_at: 'a.due_at', created_at: 'a.created_at' };
 

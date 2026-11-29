@@ -1,10 +1,11 @@
 import { env } from '../../../config/env.js';
 import { withTransaction } from '../../../config/db.js';
 import { AppError, notFound } from '../../../utils/AppError.js';
-import { formatDay } from '../../../utils/dates.js';
+import { calendarDate, formatDay, instantOnDay, today } from '../../../utils/dates.js';
 import { formatMoney } from '../../../utils/money.js';
 import { expireStudentAccounts } from '../../../services/accessExpiry.service.js';
 import { logActivity } from '../../../services/activity.service.js';
+import { completeEnrolmentByAdmin } from '../../../services/completion.service.js';
 import { notifyUsers } from '../../../services/notification.service.js';
 import { getFeeSettings } from '../../../services/settings.service.js';
 
@@ -70,7 +71,7 @@ async function findEnrolment(id, db) {
   return rows[0];
 }
 
-/** Admins may suspend/reactivate. "Completed" is only ever set by the completion service. */
+/** Admins may suspend/reactivate. "Completed" is set by the completion service (automatically, or `complete` below). */
 export async function updateStatus(id, status, actor) {
   return withTransaction(async (db) => {
     const e = await findEnrolment(id, db);
@@ -83,6 +84,74 @@ export async function updateStatus(id, status, actor) {
         entityType: 'enrolment',
         entityId: id,
         description: `${e.full_name}'s enrolment in ${e.title} set to ${status}`,
+      },
+      db,
+    );
+    return rows[0];
+  });
+}
+
+/**
+ * Mark an active enrolment completed by hand, dated `completedOn` (default today) — see completeEnrolmentByAdmin: the
+ * student is notified, the completion policy applies, and it cannot be undone.
+ */
+export const complete = (id, { completedOn }, actor, ip) => completeEnrolmentByAdmin(id, actor, { completedOn, ip });
+
+/**
+ * Correct the joining date and, once the course is completed, the completion date — both recorded automatically (the day
+ * of enrolment, the day of completion). The completion date is the one the certificate and transcript state, so an issued
+ * certificate is kept in line with it (and the course cannot be dated as completed after the certificate was issued).
+ */
+export async function updateDates(id, { enrolledOn, completedOn }, actor) {
+  return withTransaction(async (db) => {
+    const e = await findEnrolment(id, db);
+    const { rows: certs } = await db.query(
+      'SELECT id, certificate_number, completed_on, issued_at, issued_on FROM course_certificates WHERE enrolment_id = $1 FOR UPDATE',
+      [id],
+    );
+    const cert = certs[0] ?? null;
+    const done = e.status === 'completed';
+    if (!done && completedOn) throw invalid('completedOn', 'The course is not completed yet');
+    const completed = done ? (completedOn ?? calendarDate(e.completed_at)) : null;
+    const now = today();
+    if (enrolledOn > now) throw invalid('enrolledOn', 'The joining date cannot be in the future');
+    if (completed) {
+      if (completed > now) throw invalid('completedOn', 'The completion date cannot be in the future');
+      if (completed < enrolledOn) throw invalid('completedOn', 'The completion date cannot be before the joining date');
+      const issuedOn = cert && (cert.issued_on ?? calendarDate(cert.issued_at));
+      if (cert && completed > issuedOn) {
+        throw invalid(
+          'completedOn',
+          `Certificate ${cert.certificate_number} is dated ${formatDay(issuedOn)}: the completion date cannot be after it`,
+        );
+      }
+    }
+
+    const before = {
+      enrolled_on: calendarDate(e.enrolled_at),
+      completed_on: done ? calendarDate(e.completed_at) : null,
+      certificate_completed_on: cert?.completed_on ?? null,
+    };
+    const after = { enrolled_on: enrolledOn, completed_on: completed, certificate_completed_on: cert ? completed : null };
+    const changed = Object.keys(after).filter((k) => before[k] !== after[k]);
+    if (!changed.length) return e;
+
+    const { rows } = await db.query('UPDATE course_enrolments SET enrolled_at = $2, completed_at = $3 WHERE id = $1 RETURNING *', [
+      id,
+      instantOnDay(enrolledOn, e.enrolled_at),
+      completed ? instantOnDay(completed, e.completed_at) : null,
+    ]);
+    if (cert && cert.completed_on !== completed) {
+      await db.query('UPDATE course_certificates SET completed_on = $2 WHERE id = $1', [cert.id, completed]);
+    }
+    await logActivity(
+      {
+        actorId: actor.id,
+        action: 'enrolment.dates_updated',
+        entityType: 'enrolment',
+        entityId: id,
+        description: `${e.full_name}'s ${e.title} dates changed: joined ${formatDay(enrolledOn)}${completed ? `, completed ${formatDay(completed)}` : ''}`,
+        metadata: { studentId: e.student_id, courseId: e.course_id, before, after },
       },
       db,
     );

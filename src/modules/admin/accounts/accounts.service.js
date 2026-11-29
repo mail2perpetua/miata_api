@@ -222,6 +222,7 @@ const DELETE_BLOCKERS = {
     ['completed course', `SELECT count(*) FROM course_enrolments WHERE student_id = $1 AND status = 'completed'`],
     ['comment', 'SELECT count(*) FROM submission_comments WHERE author_id = $1'],
     ['practical worksheet logbook', 'SELECT count(*) FROM worksheet_submissions WHERE student_id = $1'],
+    ['module result', 'SELECT count(*) FROM module_results WHERE student_id = $1'],
   ],
   professor: [
     ['online class', 'SELECT count(*) FROM meetings WHERE professor_id = $1'],

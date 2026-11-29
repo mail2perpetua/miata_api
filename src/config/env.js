@@ -57,6 +57,7 @@ const schema = z.object({
   TEST_UPLOAD_DIR: z.string().default('./uploads-test'),
   MAX_VIDEO_SIZE_MB: int(1024),
   MAX_DOCUMENT_SIZE_MB: int(20),
+  MAX_MATERIAL_SIZE_MB: int(100),
 
   SMTP_HOST: z.string().default(''),
   SMTP_PORT: int(587),
@@ -134,6 +135,7 @@ export const env = {
     dir: fromRoot(isTest ? e.TEST_UPLOAD_DIR : e.UPLOAD_DIR),
     maxVideoBytes: e.MAX_VIDEO_SIZE_MB * 1024 * 1024,
     maxDocumentBytes: e.MAX_DOCUMENT_SIZE_MB * 1024 * 1024,
+    maxMaterialBytes: e.MAX_MATERIAL_SIZE_MB * 1024 * 1024,
   },
 
   smtp: {

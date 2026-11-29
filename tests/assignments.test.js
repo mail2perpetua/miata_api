@@ -187,26 +187,34 @@ describe('review, comment and rework cycle', () => {
   });
 });
 
-describe('assignment authoring is professor-only; admins have read-only access', () => {
+describe('assignment authoring: professors in their scope, admins everywhere', () => {
   const form = (req, fields) => {
     for (const [k, v] of Object.entries(fields)) req.field(k, String(v));
     return req;
   };
 
-  it('refuses admin create, edit and delete with 403', async () => {
-    const create = await form(api().post('/api/admin/assignments').set(admin.auth), { courseId: course.id, title: 'Admin task' });
-    assert.equal(create.status, 403);
-    const edit = await form(api().put(`/api/admin/assignments/${assignmentA.id}`).set(admin.auth), {
+  it('lets admins create, edit and delete assignments in any course', async () => {
+    const create = await form(api().post('/api/admin/assignments').set(admin.auth), {
+      courseId: course.id,
+      title: 'Admin task',
+      isPublished: false,
+    });
+    assert.equal(create.status, 201, JSON.stringify(create.body));
+    assert.equal(create.body.data.createdBy, admin.user.id);
+    assert.equal(create.body.data.canManage, true);
+    const edit = await form(api().put(`/api/admin/assignments/${create.body.data.id}`).set(admin.auth), {
       courseId: course.id,
       title: 'Renamed',
+      isPublished: false,
     });
-    assert.equal(edit.status, 403);
-    assert.equal((await api().delete(`/api/admin/assignments/${assignmentB.id}`).set(admin.auth)).status, 403);
+    assert.equal(edit.status, 200);
+    assert.equal(edit.body.data.title, 'Renamed');
+    assert.equal((await api().delete(`/api/admin/assignments/${create.body.data.id}`).set(admin.auth)).status, 200);
     const { rows } = await pool.query('SELECT title FROM assignments WHERE id = $1', [assignmentA.id]);
-    assert.equal(rows[0].title, 'Physics report', 'nothing changed');
+    assert.equal(rows[0].title, 'Physics report', 'professors’ work untouched');
   });
 
-  it('refuses admin reviews and comments (professor namespace)', async () => {
+  it('keeps admins out of the professor namespace (they review under /api/admin)', async () => {
     const list = await api().get(`/api/admin/submissions?assignmentId=${assignmentB.id}`).set(admin.auth);
     const submissionId = list.body.data[0].id;
     const review = await api().post(`/api/professor/submissions/${submissionId}/review`).set(admin.auth).send({ decision: 'completed' });

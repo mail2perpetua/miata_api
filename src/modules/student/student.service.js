@@ -14,6 +14,8 @@ import { studentBatch } from '../../repositories/batches.repository.js';
 import { feeTotals, paymentProof, studentFees, studentPayments } from '../../repositories/fees.repository.js';
 import * as submissions from '../../repositories/submissions.repository.js';
 import { getAttachment } from '../admin/assignments/assignments.service.js';
+import { studentMaterials } from '../materials/materials.repository.js';
+import { studentResults } from '../results/results.repository.js';
 import { upcomingForStudent } from '../meetings/meetings.service.js';
 import { courseSchedule } from './schedule.service.js';
 import * as repo from './student.repository.js';
@@ -88,15 +90,18 @@ export async function courses(studentId) {
 export async function courseDetail(studentId, courseId) {
   const enrolment = await requireCourseAccess(studentId, courseId);
   const policy = await getCompletionPolicy();
-  const [course, modules, videos, assignments, moduleRows, schedule] = await Promise.all([
+  const [course, modules, videos, assignments, moduleRows, schedule, materials, [results]] = await Promise.all([
     repo.course(studentId, courseId),
     repo.modulesWithLessons(studentId, courseId),
     repo.videos(studentId, { courseId }),
     studentAssignments(studentId, { courseId }),
     repo.moduleProgress(studentId, courseId),
     courseSchedule(studentId, courseId),
+    studentMaterials(studentId, { courseId }),
+    studentResults(studentId, courseId),
   ]);
   const statusById = Object.fromEntries(withModuleStatus(moduleRows, policy).map((m) => [m.id, m]));
+  const resultById = Object.fromEntries((results?.modules ?? []).map((m) => [m.id, m]));
   const [enrolmentWithProgress] = attachProgress([enrolment], policy);
   return {
     ...course,
@@ -107,12 +112,18 @@ export async function courseDetail(studentId, courseId) {
       progress: statusById[m.id]?.progress,
       videos: videos.filter((v) => v.module_id === m.id),
       assignments: assignments.filter((a) => a.module_id === m.id),
+      // Documents and links shared in the module, and the student's grade in it (latest attempt; null until graded).
+      materials: materials.filter((x) => x.module_id === m.id),
+      result: resultById[m.id]?.grade
+        ? { grade: resultById[m.id].grade, result: resultById[m.id].result, attempt_no: resultById[m.id].attempt_no }
+        : null,
       // Who teaches the module, its weekly sessions (dated, with status), how many are done, and the next one.
       ...schedule.forModule(m.id),
     })),
     // Content attached to the course but not to a module.
     generalVideos: videos.filter((v) => !v.module_id),
     generalAssignments: assignments.filter((a) => !a.module_id),
+    generalMaterials: materials.filter((x) => !x.module_id),
     // The course's next classes: weekly sessions and the batch's online classes.
     upcomingClasses: schedule.upcoming,
   };

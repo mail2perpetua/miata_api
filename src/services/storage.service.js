@@ -12,8 +12,9 @@ export const STORAGE_DIRS = {
   video: 'videos',
   attachment: 'attachments',
   submission: 'submissions',
+  material: 'materials', // documents professors and admins share in a course or module
   payment_proof: 'payment-proofs',
-  offer_letter: 'offer-letters', // the exact PDF e-mailed with each conditional offer letter
+  offer_letter: 'offer-letters', // the exact PDF e-mailed with each offer letter (conditional or unconditional)
   application_document: 'applications', // documents uploaded with the website's Apply Now form
 };
 

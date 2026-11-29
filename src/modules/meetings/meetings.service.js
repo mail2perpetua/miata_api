@@ -42,9 +42,14 @@ export function meetingPlatform(url) {
   return match ? match[0] : null;
 }
 
-async function assertBatch(professorId, { batchId, audience, studentIds }, db) {
-  const scope = await repo.batchScope(professorId, batchId, db);
-  if (!scope?.teaches) throw invalid('batchId', 'You can only schedule classes for batches you are assigned to');
+/** The professor whose meetings these are, or null for an admin (who manages every batch's online classes). */
+const scopeOf = (actor) => (actor.role === 'professor' ? actor.id : null);
+
+async function assertBatch(actor, { batchId, audience, studentIds }, db) {
+  const scope = await repo.batchScope(scopeOf(actor), batchId, db);
+  if (!scope)
+    throw invalid('batchId', scopeOf(actor) ? 'You can only schedule classes for batches you are assigned to' : 'Select a valid batch');
+  if (scopeOf(actor) && !scope.teaches) throw invalid('batchId', 'You can only schedule classes for batches you are assigned to');
   if (!scope.is_active) throw invalid('batchId', 'This batch is inactive');
   if (audience === 'selected') {
     const outside = await repo.outsideBatch(batchId, studentIds, db);
@@ -121,28 +126,29 @@ export async function getMeeting(meetingId, { professorId = null } = {}) {
   return { ...meeting, participantIds, recipients: professorId ? recipients.map(({ email: _e, ...r }) => r) : recipients };
 }
 
+/** The batch's active students (professors: only for their batches). `professorId` null = an admin. */
 export async function batchStudents(professorId, batchId) {
   const scope = await repo.batchScope(professorId, batchId);
-  if (!scope?.teaches) throw notFound('Batch');
+  if (!scope || (professorId && !scope.teaches)) throw notFound('Batch');
   return repo.batchStudents(batchId);
 }
 
-export async function createMeeting(professor, data) {
+export async function createMeeting(actor, data) {
   const { meetingId, queued, plan } = await withTransaction(async (db) => {
-    await assertBatch(professor.id, data, db);
+    await assertBatch(actor, data, db);
     assertFuture(data.startsAt);
-    const id = await repo.insertMeeting({ ...data, platform: meetingPlatform(data.meetingUrl) }, professor.id, db);
+    const id = await repo.insertMeeting({ ...data, platform: meetingPlatform(data.meetingUrl) }, actor.id, db);
     if (data.audience === 'selected') await repo.replaceParticipants(id, data.studentIds, db);
     const meeting = await repo.findMeeting(id, {}, db);
     const steps = [{ kind: 'meeting_scheduled', users: await repo.recipients(id, db), title: `Online class scheduled: ${meeting.title}` }];
     const items = await queueNotifications(meeting, steps, db);
     await logActivity(
       {
-        actorId: professor.id,
+        actorId: actor.id,
         action: 'meeting.created',
         entityType: 'meeting',
         entityId: id,
-        description: `${professor.full_name} scheduled online class "${meeting.title}" for ${meeting.batch_name}`,
+        description: `${actor.full_name} scheduled online class "${meeting.title}" for ${meeting.batch_name}`,
         metadata: { batchId: meeting.batch_id, audience: meeting.audience, recipients: steps[0].users.length },
       },
       db,
@@ -150,7 +156,7 @@ export async function createMeeting(professor, data) {
     return { meetingId: id, queued: items, plan: steps };
   });
   const delivery = sendInBackground(queued, meetingId);
-  return { meeting: { ...(await getMeeting(meetingId, { professorId: professor.id })), notified: count(plan) }, delivery };
+  return { meeting: { ...(await getMeeting(meetingId, { professorId: scopeOf(actor) })), notified: count(plan) }, delivery };
 }
 
 /**
@@ -158,12 +164,12 @@ export async function createMeeting(professor, data) {
  * longer in it are told the class is no longer scheduled for them (without the new details), and students who stay are
  * told about changed details. Saving without changes sends nothing.
  */
-export async function updateMeeting(professor, meetingId, data) {
+export async function updateMeeting(actor, meetingId, data) {
   const result = await withTransaction(async (db) => {
-    const existing = await repo.findMeeting(meetingId, { professorId: professor.id, lock: true }, db);
+    const existing = await repo.findMeeting(meetingId, { professorId: scopeOf(actor), lock: true }, db);
     if (!existing) throw notFound('Meeting');
     if (existing.status === 'cancelled') throw conflict('This class has been cancelled and can no longer be changed');
-    await assertBatch(professor.id, data, db);
+    await assertBatch(actor, data, db);
 
     const changes = detailChanges(existing, data);
     const oldParticipants = await repo.participantIds(meetingId, db);
@@ -210,11 +216,11 @@ export async function updateMeeting(professor, meetingId, data) {
     ];
     await logActivity(
       {
-        actorId: professor.id,
+        actorId: actor.id,
         action: 'meeting.updated',
         entityType: 'meeting',
         entityId: meetingId,
-        description: `${professor.full_name} updated online class "${meeting.title}"`,
+        description: `${actor.full_name} updated online class "${meeting.title}"`,
         metadata: { changes, added: steps[0].users.length, removed: removedStep.users.length },
       },
       db,
@@ -222,13 +228,13 @@ export async function updateMeeting(professor, meetingId, data) {
     return { plan: steps, queued };
   });
   const delivery = sendInBackground(result.queued, meetingId);
-  const meeting = await getMeeting(meetingId, { professorId: professor.id });
+  const meeting = await getMeeting(meetingId, { professorId: scopeOf(actor) });
   return { meeting: { ...meeting, unchanged: Boolean(result.unchanged), notified: count(result.plan) }, delivery };
 }
 
-export async function cancelMeeting(professor, meetingId, reason) {
+export async function cancelMeeting(actor, meetingId, reason) {
   const queued = await withTransaction(async (db) => {
-    const existing = await repo.findMeeting(meetingId, { professorId: professor.id, lock: true }, db);
+    const existing = await repo.findMeeting(meetingId, { professorId: scopeOf(actor), lock: true }, db);
     if (!existing) throw notFound('Meeting');
     if (existing.status === 'cancelled') throw conflict('This class is already cancelled');
     if (hasEnded(existing)) throw conflict('This class has already taken place');
@@ -242,11 +248,11 @@ export async function cancelMeeting(professor, meetingId, reason) {
     );
     await logActivity(
       {
-        actorId: professor.id,
+        actorId: actor.id,
         action: 'meeting.cancelled',
         entityType: 'meeting',
         entityId: meetingId,
-        description: `${professor.full_name} cancelled online class "${meeting.title}"`,
+        description: `${actor.full_name} cancelled online class "${meeting.title}"`,
         metadata: { reason, recipients: users.length },
       },
       db,
@@ -254,12 +260,15 @@ export async function cancelMeeting(professor, meetingId, reason) {
     return items;
   });
   const delivery = sendInBackground(queued, meetingId);
-  return { meeting: { ...(await getMeeting(meetingId, { professorId: professor.id })), notified: { cancelled: queued.length } }, delivery };
+  return {
+    meeting: { ...(await getMeeting(meetingId, { professorId: scopeOf(actor) })), notified: { cancelled: queued.length } },
+    delivery,
+  };
 }
 
 /** Retry e-mails that failed or were skipped (e.g. SMTP was down or not configured). Waits for the outcome. */
-export async function resendEmails(professor, meetingId) {
-  const meeting = await repo.findMeeting(meetingId, { professorId: professor.id });
+export async function resendEmails(actor, meetingId) {
+  const meeting = await repo.findMeeting(meetingId, { professorId: scopeOf(actor) });
   if (!meeting) throw notFound('Meeting');
   if (meeting.status === 'scheduled' && hasEnded(meeting)) throw conflict('This class has already taken place');
 
@@ -274,15 +283,15 @@ export async function resendEmails(professor, meetingId) {
   );
   if (claimed.length) {
     await logActivity({
-      actorId: professor.id,
+      actorId: actor.id,
       action: 'meeting.emails_resent',
       entityType: 'meeting',
       entityId: meetingId,
-      description: `${professor.full_name} resent ${claimed.length} e-mail(s) for online class "${meeting.title}"`,
+      description: `${actor.full_name} resent ${claimed.length} e-mail(s) for online class "${meeting.title}"`,
       metadata: summary,
     });
   }
-  return { retried: claimed.length, ...summary, meeting: await getMeeting(meetingId, { professorId: professor.id }) };
+  return { retried: claimed.length, ...summary, meeting: await getMeeting(meetingId, { professorId: scopeOf(actor) }) };
 }
 
 // ─── Student & admin ────────────────────────────────────────────────────

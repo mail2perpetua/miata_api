@@ -14,6 +14,7 @@ const SIGNATURES = {
   webm: (b) => b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])),
   ogg: (b) => b.subarray(0, 4).toString('latin1') === 'OggS',
   webp: (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
+  gif: (b) => ['GIF87a', 'GIF89a'].includes(b.subarray(0, 6).toString('latin1')),
   text: (b) => !b.includes(0x00),
 };
 
@@ -58,12 +59,24 @@ const APPLICATION_TYPES = {
   png: DOCUMENT_TYPES.png,
 };
 
+// Course material (Course Materials, and the Documents and Images tabs of Video Upload): the document types plus WebP
+// and GIF images. SVG is deliberately not accepted (it can carry script).
+const MATERIAL_TYPES = {
+  ...DOCUMENT_TYPES,
+  webp: PROOF_TYPES.webp,
+  gif: { mimes: ['image/gif'], sig: 'gif' },
+};
+
 export const FILE_CATEGORIES = {
   document: DOCUMENT_TYPES,
   video: VIDEO_TYPES,
   proof: PROOF_TYPES,
   application: APPLICATION_TYPES,
+  material: MATERIAL_TYPES,
 };
+
+/** Whether a stored file's canonical MIME type is an image (course material is split into documents and images). */
+export const isImageMime = (mimeType) => typeof mimeType === 'string' && mimeType.startsWith('image/');
 
 export const extensionOf = (filename) => (filename.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
 

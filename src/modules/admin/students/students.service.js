@@ -1,5 +1,6 @@
 import { withTransaction } from '../../../config/db.js';
 import { AppError, notFound } from '../../../utils/AppError.js';
+import { calendarDate } from '../../../utils/dates.js';
 import { logActivity } from '../../../services/activity.service.js';
 import { notifyUsers } from '../../../services/notification.service.js';
 import { attachProgress } from '../../../services/progress.service.js';
@@ -40,7 +41,12 @@ export async function getStudent(studentId) {
     access,
     referral,
     batch,
-    enrolments: attachProgress(enrolments, policy),
+    // The joining and completion days in APP_TIMEZONE, for the admin's date editor.
+    enrolments: attachProgress(enrolments, policy).map((e) => ({
+      ...e,
+      enrolled_on: calendarDate(e.enrolled_at),
+      completed_on: e.completed_at ? calendarDate(e.completed_at) : null,
+    })),
     fees: { currency, ...feeTotals(enrolments) },
     payments,
     assignments,

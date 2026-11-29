@@ -47,19 +47,22 @@ export async function retryNotification(req, res) {
   send(res, await service.retryNotification(req.valid.params.enquiryId));
 }
 
-// ─── Conditional offer letter ───────────────────────────────────────────
+// ─── Offer letters (conditional / unconditional) ────────────────────────
 
 export async function getOfferLetter(req, res) {
-  send(res, await offers.getOfferLetter(req.valid.params.enquiryId));
+  const { enquiryId, type } = req.valid.params;
+  send(res, await offers.getOfferLetter(enquiryId, type));
 }
 
 export async function saveOfferLetter(req, res) {
-  send(res, await offers.saveOfferLetter(req.valid.params.enquiryId, req.valid.body, req.user));
+  const { enquiryId, type } = req.valid.params;
+  send(res, await offers.saveOfferLetter(enquiryId, type, req.valid.body, req.user));
 }
 
 /** The letter as a PDF: inline for the preview, or as a download with ?download=1. */
 export async function offerLetterPdf(req, res) {
-  const { pdf, fileName } = await offers.offerLetterPdf(req.valid.params.enquiryId);
+  const { enquiryId, type } = req.valid.params;
+  const { pdf, fileName } = await offers.offerLetterPdf(enquiryId, type);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader(
     'Content-Disposition',
@@ -71,5 +74,6 @@ export async function offerLetterPdf(req, res) {
 }
 
 export async function sendOfferLetter(req, res) {
-  send(res, await offers.sendOfferLetter(req.valid.params.enquiryId, req.user));
+  const { enquiryId, type } = req.valid.params;
+  send(res, await offers.sendOfferLetter(enquiryId, type, req.user));
 }

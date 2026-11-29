@@ -8,7 +8,8 @@ import { sendEmail } from '../../services/email.service.js';
 import { enquiryNotificationEmail } from '../../services/email.templates.js';
 import { notifyRole } from '../../services/notification.service.js';
 import * as repo from './enquiries.repository.js';
-import { findOfferLetter } from './offerLetter.repository.js';
+import { OFFER_TYPES } from './offerLetter.content.js';
+import { findOfferLetters } from './offerLetter.repository.js';
 import { presentOfferLetter } from './offerLetter.service.js';
 
 const STATUS_LABEL = { new: 'New', contacted: 'Contacted', follow_up: 'Follow-up', converted: 'Converted', closed: 'Closed' };
@@ -75,8 +76,12 @@ export const enquiryStatusCounts = () => repo.statusCounts();
 export async function getEnquiry(id) {
   const enquiry = await repo.findEnquiry(id);
   if (!enquiry) throw notFound('Enquiry');
-  const [notes, offerLetter] = await Promise.all([repo.enquiryNotes(id), findOfferLetter(id)]);
-  return { ...enquiry, notes, offerLetter: presentOfferLetter(offerLetter) };
+  const [notes, letters] = await Promise.all([repo.enquiryNotes(id), findOfferLetters(id)]);
+  // { conditional, unconditional }: each the stored letter, or null while it is pending.
+  const offerLetters = Object.fromEntries(
+    OFFER_TYPES.map((type) => [type, presentOfferLetter(letters.find((l) => l.letter_type === type) ?? null)]),
+  );
+  return { ...enquiry, notes, offerLetters };
 }
 
 /** Status changes are recorded as notes too, giving each enquiry a follow-up timeline. */
@@ -135,12 +140,12 @@ export async function updateEnquiryDetails(id, data, actor) {
   return getEnquiry(id);
 }
 
-/** Delete an enquiry with its notes and conditional offer letter (including the stored copy of a sent letter). */
+/** Delete an enquiry with its notes and offer letters (including the stored copies of the letters that were sent). */
 export async function deleteEnquiry(id, actor) {
-  const pdfKey = await withTransaction(async (db) => {
+  const pdfKeys = await withTransaction(async (db) => {
     const enquiry = await repo.findEnquiry(id, db);
     if (!enquiry) throw notFound('Enquiry');
-    const offer = await findOfferLetter(id, db);
+    const letters = await findOfferLetters(id, db);
     await db.query('DELETE FROM enquiries WHERE id = $1', [id]);
     await logActivity(
       {
@@ -149,12 +154,14 @@ export async function deleteEnquiry(id, actor) {
         entityType: 'enquiry',
         entityId: id,
         description: `Enquiry from ${enquiry.name} (${enquiry.email}) deleted`,
-        metadata: offer ? { offerLetter: offer.reference_number } : {},
+        metadata: Object.fromEntries(
+          letters.map((l) => [l.letter_type === 'unconditional' ? 'unconditionalOfferLetter' : 'offerLetter', l.reference_number]),
+        ),
       },
       db,
     );
-    return offer?.sent_pdf_key ?? null;
+    return letters.map((l) => l.sent_pdf_key).filter(Boolean);
   });
-  if (pdfKey) await deleteStoredFile(pdfKey);
+  for (const key of pdfKeys) await deleteStoredFile(key);
   return { deleted: true };
 }

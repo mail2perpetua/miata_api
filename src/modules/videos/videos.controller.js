@@ -1,12 +1,14 @@
-import { created, send, sendPage } from '../../../utils/http.js';
+import { created, send, sendPage } from '../../utils/http.js';
 import * as service from './videos.service.js';
 
+// Professors and admins; the service applies the professor's scope.
+
 export async function list(req, res) {
-  sendPage(res, await service.listVideos(req.valid.query), req.valid.query);
+  sendPage(res, await service.listVideos(req.user, req.valid.query), req.valid.query);
 }
 
 export async function get(req, res) {
-  send(res, await service.getVideo(req.valid.params.videoId));
+  send(res, await service.getVideo(req.user, req.valid.params.videoId));
 }
 
 export async function upload(req, res) {

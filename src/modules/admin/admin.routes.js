@@ -11,12 +11,16 @@ import professorRoutes from './professors/professors.routes.js';
 import agentRoutes from './agents/agents.routes.js';
 import referralRoutes from './referrals/referrals.routes.js';
 import assignmentRoutes from './assignments/assignments.routes.js';
-import videoRoutes from './videos/videos.routes.js';
 import enquiryRoutes from '../enquiries/enquiries.admin.routes.js';
 import applicationRoutes from '../applications/applications.admin.routes.js';
 import settingsRoutes from './settings/settings.routes.js';
 import activityRoutes from './activity/activity.routes.js';
+import { adminCurriculumRoutes } from '../curriculum/curriculum.routes.js';
+import { adminDocumentRoutes } from '../documents/documents.routes.js';
+import { adminMaterialRoutes } from '../materials/materials.routes.js';
 import { adminMeetingRoutes } from '../meetings/meetings.routes.js';
+import { adminResultRoutes } from '../results/results.routes.js';
+import { adminVideoRoutes } from '../videos/videos.routes.js';
 import { adminWorksheetRoutes } from '../worksheets/worksheets.routes.js';
 
 // Mounted at /api/admin behind authenticate + authorize('admin').
@@ -26,6 +30,8 @@ for (const routes of [
   dashboardRoutes,
   lookupRoutes,
   courseRoutes,
+  adminCurriculumRoutes,
+  adminResultRoutes,
   batchRoutes,
   enrolmentRoutes,
   paymentRoutes,
@@ -37,7 +43,9 @@ for (const routes of [
   assignmentRoutes,
   adminWorksheetRoutes,
   adminMeetingRoutes,
-  videoRoutes,
+  adminVideoRoutes,
+  adminMaterialRoutes,
+  adminDocumentRoutes,
   enquiryRoutes,
   applicationRoutes,
   settingsRoutes,

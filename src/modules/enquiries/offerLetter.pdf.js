@@ -7,6 +7,7 @@ import {
   ANNEXURE_REFERENCE_PARAGRAPHS,
   BANK_DETAILS,
   CLOSING_PARAGRAPHS,
+  CONDITIONS_MET,
   INSTITUTION,
   PAYMENT_NOTES,
   PAYMENT_WINDOW,
@@ -16,11 +17,15 @@ import {
   financialClauses,
   formatLetterDate,
   introParagraph,
+  isUnconditional,
+  unconditionalIntroParagraph,
   unconditionalParagraph,
 } from './offerLetter.content.js';
 
-// Renders the Conditional Letter of Offer as an A4 PDF (pdfkit, no browser needed). The same function produces the
-// admin preview, the e-mail attachment and downloads, so what the admin previews is exactly what the student receives.
+// Renders a Letter of Offer as an A4 PDF (pdfkit, no browser needed): the Conditional letter (`letter.type`
+// 'conditional') or the Unconditional one, which has the same design without the payment terms and the Annexure. The same
+// function produces the admin preview, the e-mail attachment and downloads, so what the admin previews is exactly what
+// the student receives.
 //
 // Assets (assets/offer-letter): the MIATA crest, the signatory's signature and two OFL fonts — Cormorant Garamond
 // (display) and Plus Jakarta Sans (text, as in the portals). pdfkit embeds only the glyphs a letter uses.
@@ -78,11 +83,13 @@ const C = {
 const BODY = { font: 'Sans', size: 9.1, lineGap: 3.1, color: C.text };
 
 /**
- * Render the letter. `letter`: { referenceNumber, letterDate, studentName, address, country, courseTitle, studyMode,
- * startDate, endDate, currency, tuitionFee, depositAmount, fullPaymentDiscount }. Resolves to the PDF bytes (Buffer).
+ * Render the letter. `letter`: { type, referenceNumber, letterDate, studentName, address, country, courseTitle,
+ * studyMode, startDate, endDate, currency, tuitionFee, depositAmount, fullPaymentDiscount } (no deposit or discount on an
+ * unconditional letter). Resolves to the PDF bytes (Buffer).
  */
 export function renderOfferLetterPdf(letter) {
   const { fonts, crest: crestBytes, signature: signatureBytes } = loadAssets();
+  const unconditional = isUnconditional(letter);
   const doc = new PDFDocument({
     size: 'A4',
     margins: MARGIN,
@@ -92,8 +99,8 @@ export function renderOfferLetterPdf(letter) {
     info: {
       Title: `Letter of Offer – ${letter.studentName}`,
       Author: INSTITUTION.name,
-      Subject: `Conditional Offer of Admission – ${letter.courseTitle} (${letter.referenceNumber})`,
-      Keywords: `MIATA, conditional offer, ${letter.referenceNumber}`,
+      Subject: `${unconditional ? 'Unconditional' : 'Conditional'} Offer of Admission – ${letter.courseTitle} (${letter.referenceNumber})`,
+      Keywords: `MIATA, ${unconditional ? 'unconditional' : 'conditional'} offer, ${letter.referenceNumber}`,
       Creator: INSTITUTION.name,
     },
   });
@@ -129,8 +136,12 @@ export function renderOfferLetterPdf(letter) {
   letterhead(ctx);
   titleBlock(ctx);
   addresseeBlock(ctx);
-  letterBody(ctx);
-  annexure(ctx);
+  if (unconditional) {
+    unconditionalBody(ctx);
+  } else {
+    letterBody(ctx);
+    annexure(ctx);
+  }
 
   // Running header (pages 2+), footer and "Page x of y" once the page count is known.
   const { start, count } = doc.bufferedPageRange();
@@ -238,23 +249,37 @@ function letterhead({ doc, crest }) {
 }
 
 function titleBlock({ doc, letter }) {
-  eyebrow(doc, 'Conditional Offer of Admission', X, 136, { spacing: 2.6, size: 7.2 });
-  doc.font('Serif-Bold').fontSize(34).fillColor(C.navy).text('Letter of Offer', X, 146, { lineBreak: false });
-  doc.font('Serif-Italic').fontSize(13.5).fillColor(C.muted).text(letter.courseTitle, X, 188, { width: W });
-  doc.y = Math.max(doc.y, 204);
+  // The Unconditional letter has no "… Offer of Admission" eyebrow: its title moves up into that space.
+  const shift = isUnconditional(letter) ? 8 : 0;
+  if (!shift) eyebrow(doc, 'Conditional Offer of Admission', X, 136, { spacing: 2.6, size: 7.2 });
+  doc
+    .font('Serif-Bold')
+    .fontSize(34)
+    .fillColor(C.navy)
+    .text('Letter of Offer', X, 146 - shift, { lineBreak: false });
+  doc
+    .font('Serif-Italic')
+    .fontSize(13.5)
+    .fillColor(C.muted)
+    .text(letter.courseTitle, X, 188 - shift, { width: W });
+  doc.y = Math.max(doc.y, 204 - shift);
 }
 
 function addresseeBlock({ doc, letter }) {
   const top = doc.y + 12;
 
-  // Reference card (right)
+  // Reference card (right). The Unconditional letter states its offer type but no deposit.
   const cardW = 214;
   const cardX = X + W - cardW;
   const rows = [
     ['Reference No.', letter.referenceNumber],
     ['Date of Issue', formatLetterDate(letter.letterDate)],
-    ['Offer Type', 'Conditional'],
-    ['Deposit Due', `Within ${PAYMENT_WINDOW.days} days of receipt`],
+    ...(isUnconditional(letter)
+      ? [['Offer Type', 'Unconditional']]
+      : [
+          ['Offer Type', 'Conditional'],
+          ['Deposit Due', `Within ${PAYMENT_WINDOW.days} days of receipt`],
+        ]),
   ];
   const rowH = 21;
   const cardH = rows.length * rowH + 14;
@@ -335,7 +360,43 @@ function letterBody(ctx) {
   sectionHeading(doc, 5, 'Attached Annexure', { minFollowing: 50 });
   for (const text of ANNEXURE_REFERENCE_PARAGRAPHS) paragraph(doc, text);
 
-  // The closing lines stay with the signature, so the signature never stands alone at the top of a page.
+  closing(ctx);
+}
+
+/**
+ * The Unconditional letter's body: the confirmation, the programme details, the conditions (all met), the Attached
+ * Annexure section (as in the Conditional letter) and the closing. No payment terms, bank details or Annexure pages.
+ */
+function unconditionalBody(ctx) {
+  const { doc, letter } = ctx;
+  const f = feeFigures(letter);
+
+  doc.font('Sans-SemiBold').fontSize(9.6).fillColor(C.ink).text(`Dear ${letter.studentName},`, X, doc.y, { width: W });
+  doc.y += 7;
+  paragraph(doc, unconditionalIntroParagraph(letter), { gap: 6 });
+
+  sectionHeading(doc, 1, 'Programme Details', { minFollowing: 150 });
+  detailsTable(doc, [
+    ['Reference Number', letter.referenceNumber],
+    ['Course Title', letter.courseTitle],
+    ...(letter.studyMode ? [['Mode of Study', letter.studyMode]] : []),
+    ['Course Start Date', formatLetterDate(letter.startDate)],
+    ['Expected Course End Date', formatLetterDate(letter.endDate)],
+    ['Total Tuition Fees', f.money(f.fee), { highlight: true }],
+  ]);
+
+  sectionHeading(doc, 2, 'Conditions', { minFollowing: 40 });
+  conditionStatement(doc, CONDITIONS_MET);
+
+  sectionHeading(doc, 3, 'Attached Annexure', { minFollowing: 50 });
+  for (const text of ANNEXURE_REFERENCE_PARAGRAPHS) paragraph(doc, text);
+
+  closing(ctx);
+}
+
+/** The closing paragraphs and the signature, kept together so the signature never stands alone at the top of a page. */
+function closing(ctx) {
+  const { doc } = ctx;
   doc.y += 4;
   doc.font(BODY.font).fontSize(BODY.size);
   const closingH = CLOSING_PARAGRAPHS.reduce(
@@ -585,6 +646,22 @@ function conditionClause(doc, { title, text }) {
   doc
     .save()
     .roundedRect(X, top + 1, 2.2, Math.max(bottom - top - 1, 8), 1.1)
+    .fill(C.goldBright)
+    .restore();
+  doc.y += 10;
+}
+
+/** A one-line condition (the Unconditional letter's "All conditions are met."), marked like a financial condition. */
+function conditionStatement(doc, text) {
+  const indent = 13;
+  const width = W - indent;
+  doc.font('Sans-Bold').fontSize(9.6);
+  ensure(doc, doc.heightOfString(text, { width }) + 4);
+  const top = doc.y;
+  doc.fillColor(C.navy).text(text, X + indent, top, { width });
+  doc
+    .save()
+    .roundedRect(X, top + 1, 2.2, Math.max(doc.y - top - 2, 8), 1.1)
     .fill(C.goldBright)
     .restore();
   doc.y += 10;

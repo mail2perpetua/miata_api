@@ -10,6 +10,8 @@ const UPLOAD_KINDS = {
   video: { category: 'video', maxBytes: () => env.uploads.maxVideoBytes },
   attachment: { category: 'document', maxBytes: () => env.uploads.maxDocumentBytes },
   submission: { category: 'document', maxBytes: () => env.uploads.maxDocumentBytes },
+  // Course material (slides, handouts, readings, images): the document types plus WebP/GIF, with their own, larger limit.
+  material: { category: 'material', maxBytes: () => env.uploads.maxMaterialBytes },
   payment_proof: { category: 'proof', maxBytes: () => env.uploads.maxDocumentBytes },
   // Public Apply Now form: at most 10 MB per document (lower if MAX_DOCUMENT_SIZE_MB is lower).
   application_document: { category: 'application', maxBytes: () => Math.min(env.uploads.maxDocumentBytes, 10 * 1024 * 1024) },

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { validate } from '../../middleware/validate.js';
 import * as ctrl from './enquiries.controller.js';
 import * as s from './enquiries.schemas.js';
-import { offerLetterSchema, offerPdfQuery } from './offerLetter.schemas.js';
+import { OFFER_LETTER_SCHEMAS, offerLetterParams, offerPdfQuery } from './offerLetter.schemas.js';
 
 const router = Router();
 
@@ -17,10 +17,20 @@ router.delete('/enquiries/:enquiryId', validate({ params: s.enquiryIdParams }), 
 router.post('/enquiries/:enquiryId/notes', validate({ params: s.enquiryIdParams, body: s.noteSchema }), ctrl.addNote);
 router.post('/enquiries/:enquiryId/notify', validate({ params: s.enquiryIdParams }), ctrl.retryNotification);
 
-// Conditional offer letter: details + draft, generate (save), PDF preview / download, e-mail to the enquirer.
-router.get('/enquiries/:enquiryId/offer-letter', validate({ params: s.enquiryIdParams }), ctrl.getOfferLetter);
-router.put('/enquiries/:enquiryId/offer-letter', validate({ params: s.enquiryIdParams, body: offerLetterSchema }), ctrl.saveOfferLetter);
-router.get('/enquiries/:enquiryId/offer-letter/pdf', validate({ params: s.enquiryIdParams, query: offerPdfQuery }), ctrl.offerLetterPdf);
-router.post('/enquiries/:enquiryId/offer-letter/send', validate({ params: s.enquiryIdParams }), ctrl.sendOfferLetter);
+// Offer letters, :type conditional or unconditional: details + draft, generate (save), PDF preview / download, e-mail
+// to the enquirer. The details a letter is saved with depend on its type (only the conditional one has payment terms).
+const offerLetterBody = (req, res, next) =>
+  validate({
+    params: offerLetterParams,
+    body: Object.hasOwn(OFFER_LETTER_SCHEMAS, req.params.type) ? OFFER_LETTER_SCHEMAS[req.params.type] : undefined,
+  })(req, res, next);
+router.get('/enquiries/:enquiryId/offer-letters/:type', validate({ params: offerLetterParams }), ctrl.getOfferLetter);
+router.put('/enquiries/:enquiryId/offer-letters/:type', offerLetterBody, ctrl.saveOfferLetter);
+router.get(
+  '/enquiries/:enquiryId/offer-letters/:type/pdf',
+  validate({ params: offerLetterParams, query: offerPdfQuery }),
+  ctrl.offerLetterPdf,
+);
+router.post('/enquiries/:enquiryId/offer-letters/:type/send', validate({ params: offerLetterParams }), ctrl.sendOfferLetter);
 
 export default router;

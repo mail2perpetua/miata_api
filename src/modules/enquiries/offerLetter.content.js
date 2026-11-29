@@ -1,6 +1,12 @@
-// Content of the Conditional Letter of Offer: institution details, defaults and the wording of the letter and its
-// Annexure. The wording follows MIATA's approved offer letter; only the student, programme, date and fee values change.
-// offerLetter.pdf.js lays it out; offerLetter.service.js and the e-mail template use the same values.
+// Content of the Letters of Offer: institution details, defaults and the wording of the Conditional letter and its
+// Annexure, and of the Unconditional letter. The wording follows MIATA's approved offer letter; only the student,
+// programme, date and fee values change. offerLetter.pdf.js lays it out; offerLetter.service.js and the e-mail template
+// use the same values.
+
+/** The two letters an enquiry can be sent: the Conditional one (payment terms, Annexure) and the Unconditional one. */
+export const OFFER_TYPES = Object.freeze(['conditional', 'unconditional']);
+export const OFFER_TYPE_LABEL = Object.freeze({ conditional: 'Conditional', unconditional: 'Unconditional' });
+export const isUnconditional = (letter) => letter.type === 'unconditional';
 
 export const INSTITUTION = Object.freeze({
   name: 'MIATA – Institute of Medical Imaging',
@@ -134,15 +140,30 @@ export function unconditionalParagraph(letter) {
   return text;
 }
 
+export const TRAINING_DATES_PARAGRAPH =
+  'Training dates will be scheduled in coordination with the Admissions Team. Once the training location is finalised, information regarding applicable visa requirements, travel, accommodation, and living expenses will be provided separately.';
+
 export const ANNEXURE_REFERENCE_PARAGRAPHS = Object.freeze([
   'The attached Annexure – Internship, Clinical Training, Stipend, and Employment Policy forms an integral part of this Offer Letter. By accepting this Offer Letter, the student acknowledges that the Annexure has been read, understood, and accepted and agrees to comply with the terms stated therein.',
-  'Training dates will be scheduled in coordination with the Admissions Team. Once the training location is finalised, information regarding applicable visa requirements, travel, accommodation, and living expenses will be provided separately.',
+  TRAINING_DATES_PARAGRAPH,
 ]);
 
 export const CLOSING_PARAGRAPHS = Object.freeze([
   'By accepting this offer, you agree to abide by the institutional rules, regulations, and policies of MIATA.',
   'We look forward to welcoming you to the programme. If you have any questions, please contact the Admissions Office.',
 ]);
+
+// ─── Unconditional letter ───────────────────────────────────────────────
+// The Conditional letter without its payment terms (deposit, instalments, full-payment discount, bank details), the
+// "Unconditional Offer" section and the Annexure pages: the programme details, the conditions (all met), the Attached
+// Annexure section and the closing.
+
+export const unconditionalIntroParagraph = (letter) =>
+  `${INSTITUTION.name} is pleased to confirm that you have received an Unconditional Offer of Admission to the ${programmeName(letter.courseTitle)}. ` +
+  'The details of your programme are set out below.';
+
+/** What the "Conditions" section of the Unconditional letter states. */
+export const CONDITIONS_MET = 'All conditions are met.';
 
 // ─── Annexure ───────────────────────────────────────────────────────────
 

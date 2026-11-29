@@ -17,6 +17,7 @@ export const professorProfile = (user, profile) => `json_build_object('id', ${us
  * account linked to the lecturer, active or not).
  */
 export const SESSION_COLUMNS = `l.id, l.title, l.content, l.week_number, l.duration_minutes,
+  l.meeting_url, l.meeting_platform, l.recording_url,
   c.id AS course_id, c.code AS course_code, c.title AS course_title, c.start_date AS course_start_date,
   m.id AS module_id, m.title AS module_title, ${MODULE_NUMBER} AS module_number,
   cl.id AS lecturer_id, cl.lecturer_name, cl.delivery_day, cl.start_time, cl.end_time, cl.session_minutes,

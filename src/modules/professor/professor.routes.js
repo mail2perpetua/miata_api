@@ -2,9 +2,14 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { uploadSingle } from '../../middleware/upload.js';
 import { validate } from '../../middleware/validate.js';
-import { MODULE_STATUSES } from '../../repositories/moduleStatus.repository.js';
-import { boolish, id, idList, isoDateTime, listQuery, optionalId, optionalText, requiredText } from '../../validators/common.js';
+import { assignmentSchema, commentSchema, reviewSchema } from '../../validators/assignments.js';
+import { boolish, id, listQuery } from '../../validators/common.js';
+import { moduleStatusSchema, professorCurriculumRoutes } from '../curriculum/curriculum.routes.js';
+import { professorDocumentRoutes } from '../documents/documents.routes.js';
+import { professorMaterialRoutes } from '../materials/materials.routes.js';
 import { professorMeetingRoutes } from '../meetings/meetings.routes.js';
+import { professorResultRoutes } from '../results/results.routes.js';
+import { professorVideoRoutes } from '../videos/videos.routes.js';
 import { professorWorksheetRoutes } from '../worksheets/worksheets.routes.js';
 import * as ctrl from './professor.controller.js';
 
@@ -19,23 +24,6 @@ const assignmentsQuery = listQuery(['title', 'due_at', 'created_at', 'pending'],
   batchId: id.optional(),
   published: boolish.optional(),
 });
-// Sent as multipart/form-data (optional attachment), so every value may arrive as a string.
-// No batchId = course-wide; batchId = that batch, narrowed to studentIds when some are selected.
-const assignmentSchema = z.object({
-  courseId: id,
-  moduleId: optionalId,
-  batchId: optionalId,
-  studentIds: idList(500),
-  title: requiredText(200, 'Title'),
-  instructions: optionalText(10000),
-  dueAt: z
-    .union([isoDateTime, z.literal(''), z.null()])
-    .optional()
-    .transform((v) => v || null),
-  isRequired: boolish.default(true),
-  isPublished: boolish.default(true),
-  removeAttachment: boolish.default(false),
-});
 const submissionsQuery = listQuery(['submitted_at', 'status', 'student', 'assignment', 'due_at'], {
   status: z.enum(['pending', 'submitted', 'in_review', 'rework', 'completed']).optional(),
   courseId: id.optional(),
@@ -43,21 +31,8 @@ const submissionsQuery = listQuery(['submitted_at', 'status', 'student', 'assign
   assignmentId: id.optional(),
   latestOnly: boolish.default(true),
 });
-const reviewSchema = z
-  .object({
-    decision: z.enum(['completed', 'rework']),
-    feedback: z
-      .string()
-      .trim()
-      .max(5000)
-      .optional()
-      .transform((v) => v || null),
-  })
-  .refine((v) => v.decision !== 'rework' || v.feedback, { message: 'Explain what needs to be reworked', path: ['feedback'] });
-
 const courseParams = z.object({ courseId: id });
 const moduleParams = z.object({ moduleId: id });
-const moduleStatusSchema = z.object({ status: z.enum(MODULE_STATUSES, { error: 'Choose Not Started, In Progress or Completed' }) });
 const assignmentParams = z.object({ assignmentId: id });
 const submissionParams = z.object({ submissionId: id });
 const attachment = uploadSingle('attachment', 'attachment', { required: false });
@@ -86,13 +61,14 @@ router.get('/submissions', validate({ query: submissionsQuery }), ctrl.submissio
 router.get('/submissions/:submissionId', validate({ params: submissionParams }), ctrl.submission);
 router.get('/submissions/:submissionId/file', validate({ params: submissionParams }), ctrl.submissionFile);
 router.post('/submissions/:submissionId/start-review', validate({ params: submissionParams }), ctrl.startReview);
-router.post(
-  '/submissions/:submissionId/comments',
-  validate({ params: submissionParams, body: z.object({ body: requiredText(5000, 'Comment') }) }),
-  ctrl.comment,
-);
+router.post('/submissions/:submissionId/comments', validate({ params: submissionParams, body: commentSchema }), ctrl.comment);
 router.post('/submissions/:submissionId/review', validate({ params: submissionParams, body: reviewSchema }), ctrl.review);
+router.use(professorCurriculumRoutes);
+router.use(professorResultRoutes);
+router.use(professorMaterialRoutes);
+router.use(professorVideoRoutes);
 router.use(professorMeetingRoutes);
 router.use(professorWorksheetRoutes);
+router.use(professorDocumentRoutes);
 
 export default router;

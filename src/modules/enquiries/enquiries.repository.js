@@ -16,25 +16,42 @@ export async function setEmailOutcome(id, { status, error = null }) {
   await pool.query('UPDATE enquiries SET email_status = $2, email_error = $3 WHERE id = $1', [id, status, error]);
 }
 
-export async function listEnquiries({ page, pageSize, search, sort, order, status, source, from, to, offerStatus }) {
+/**
+ * Offer letter filter. With `offerType`, the status of that letter (pending = none of that type yet; no status = has
+ * that letter). Without it, pending = no offer letter at all, generated / sent = a letter of either type is.
+ */
+function filterOfferLetters(q, offerStatus, offerType) {
+  if (offerType) {
+    const o = offerType === 'unconditional' ? 'ou' : 'oc';
+    if (offerStatus === 'pending') q.where(`${o}.id IS NULL`);
+    else if (offerStatus) q.where(`${o}.status = ${q.param(offerStatus)}`);
+    else q.where(`${o}.id IS NOT NULL`);
+  } else if (offerStatus === 'pending') q.where('oc.id IS NULL AND ou.id IS NULL');
+  else if (offerStatus) {
+    const p = q.param(offerStatus);
+    q.where(`(oc.status = ${p} OR ou.status = ${p})`);
+  }
+}
+
+export async function listEnquiries({ page, pageSize, search, sort, order, status, source, from, to, offerStatus, offerType }) {
   const q = new SqlBuilder();
   q.search(search, ['e.name', 'e.email', 'e.phone', 'e.subject', 'e.course_interest']);
   if (status) q.where(`e.status = ${q.param(status)}`);
   if (source) q.where(`e.source = ${q.param(source)}`);
   if (from) q.where(`e.created_at >= ${q.param(from)}::date`);
   if (to) q.where(`e.created_at < ${q.param(to)}::date + 1`);
-  if (offerStatus === 'pending') q.where('o.id IS NULL');
-  else if (offerStatus) q.where(`o.status = ${q.param(offerStatus)}`);
+  filterOfferLetters(q, offerStatus, offerType);
   return paged(
     pool,
     `SELECT e.id, e.name, e.email, e.phone, e.subject, e.course_interest, e.source, e.status, e.follow_up_on,
             e.email_status, e.created_at, e.updated_at, left(e.message, 160) AS message_preview,
             (SELECT count(*) FROM enquiry_notes n WHERE n.enquiry_id = e.id) AS note_count,
-            COALESCE(o.status, 'pending') AS offer_status, o.reference_number AS offer_reference,
-            o.sent_at AS offer_sent_at, o.email_status AS offer_email_status,
+            json_build_object('conditional', COALESCE(oc.status, 'pending'),
+                              'unconditional', COALESCE(ou.status, 'pending')) AS offer_statuses,
             count(*) OVER () AS total_count
        FROM enquiries e
-       LEFT JOIN enquiry_offer_letters o ON o.enquiry_id = e.id
+       LEFT JOIN enquiry_offer_letters oc ON oc.enquiry_id = e.id AND oc.letter_type = 'conditional'
+       LEFT JOIN enquiry_offer_letters ou ON ou.enquiry_id = e.id AND ou.letter_type = 'unconditional'
        ${q.whereClause()}
        ${orderBy(sort, order, SORTS, 'created_at')}
        ${limitOffset(q, { page, pageSize })}`,

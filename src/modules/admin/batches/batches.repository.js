@@ -168,7 +168,8 @@ export async function batchReferences(id, db) {
             (SELECT count(*) FROM assignments WHERE batch_id = $1)::int AS assignments,
             (SELECT count(*) FROM practical_worksheets WHERE batch_id = $1)::int AS worksheets,
             (SELECT count(*) FROM meetings WHERE batch_id = $1)::int AS meetings,
-            ((SELECT count(*) FROM module_batches WHERE batch_id = $1) + (SELECT count(*) FROM video_batches WHERE batch_id = $1))::int AS materials`,
+            ((SELECT count(*) FROM module_batches WHERE batch_id = $1) + (SELECT count(*) FROM video_batches WHERE batch_id = $1))::int AS materials,
+            (SELECT count(*) FROM course_materials WHERE batch_id = $1)::int AS shared_materials`,
     [id],
   );
   return rows[0];

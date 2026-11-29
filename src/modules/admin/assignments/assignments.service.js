@@ -2,8 +2,8 @@ import { notFound } from '../../../utils/AppError.js';
 import * as submissions from '../../../repositories/submissions.repository.js';
 import * as repo from './assignments.repository.js';
 
-// Admins monitor assignments and submissions read-only. Professors create, edit, publish and review them
-// (modules/professor), within the courses and modules they teach.
+// Admins' views of assignments and submissions. Writing and reviewing (for admins and professors) live in
+// modules/professor/professor.service.js, which applies a professor's teaching scope and none for an admin.
 
 export const listAssignments = (query) => repo.listAssignments(query);
 

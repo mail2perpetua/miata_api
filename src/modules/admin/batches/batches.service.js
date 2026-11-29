@@ -118,6 +118,7 @@ export async function deleteBatch(id, actor) {
     if (refs.assignments) throw conflict('This batch has assignments, which are part of student records. Deactivate it instead.');
     if (refs.worksheets) throw conflict('This batch has practical worksheets, which are part of student records. Deactivate it instead.');
     if (refs.materials) throw conflict('Some modules or videos are restricted to this batch. Change their availability first.');
+    if (refs.shared_materials) throw conflict('Course material is shared with this batch. Move it to the whole course or delete it first.');
     if (refs.meetings) throw conflict('This batch has online classes, which are part of its records. Deactivate it instead.');
     await repo.deleteBatch(id, db);
     await logActivity(

@@ -46,6 +46,17 @@ export function zonedInstant(isoDate, time, timeZone = env.timeZone) {
   return new Date(valid.length ? Math.min(...valid) : wall - before).toISOString();
 }
 
+/**
+ * The instant to store for a recorded event (joining, completion) an admin dates `isoDate`: the `current` instant when it
+ * is already on that day (its time is kept), now when the day is today, else midday of that day in APP_TIMEZONE (so it
+ * reads as that day everywhere).
+ */
+export function instantOnDay(isoDate, current = null) {
+  if (current && calendarDate(current) === isoDate) return new Date(current).toISOString();
+  if (isoDate === today()) return new Date().toISOString();
+  return zonedInstant(isoDate, '12:00');
+}
+
 /** 'YYYY-MM-DD' plus `days` calendar days. */
 export function addDays(isoDate, days) {
   const d = new Date(`${isoDate}T00:00:00Z`);

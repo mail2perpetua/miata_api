@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { validate } from '../../../middleware/validate.js';
-import { id, isoDate, money } from '../../../validators/common.js';
+import { calendarDay, id, isoDate, money } from '../../../validators/common.js';
 import * as ctrl from './enrolments.controller.js';
 
 const ids = (label) => z.array(id).min(1, `Select at least one ${label}`).max(200);
@@ -40,6 +40,18 @@ router.put(
   '/enrolments/:enrolmentId/fee',
   validate({ params: enrolmentParams, body: z.object({ feeAmount: money('Fee'), discountAmount: money('Discount').default(0) }) }),
   ctrl.updateFee,
+);
+// Mark an active enrolment completed by hand (default today; permanent), and correct the joining / completion dates.
+const optionalDay = z.preprocess((v) => (v === '' ? null : v), calendarDay.nullish()).transform((v) => v ?? null);
+router.post(
+  '/enrolments/:enrolmentId/complete',
+  validate({ params: enrolmentParams, body: z.object({ completedOn: optionalDay }) }),
+  ctrl.complete,
+);
+router.put(
+  '/enrolments/:enrolmentId/dates',
+  validate({ params: enrolmentParams, body: z.object({ enrolledOn: calendarDay, completedOn: optionalDay }) }),
+  ctrl.updateDates,
 );
 router.delete('/enrolments/:enrolmentId', validate({ params: enrolmentParams }), ctrl.remove);
 

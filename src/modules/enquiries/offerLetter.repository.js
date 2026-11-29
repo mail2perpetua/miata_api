@@ -3,16 +3,21 @@ import { pool } from '../../config/db.js';
 // A send that has been "sending" this long is assumed dead (API stopped mid-send) and may be claimed again.
 const STUCK_MINUTES = 5;
 
-export async function findOfferLetter(enquiryId, db = pool) {
-  const { rows } = await db.query(
-    `SELECT o.*, g.full_name AS generated_by_name, s.full_name AS sent_by_name
+const SELECT_LETTER = `SELECT o.*, g.full_name AS generated_by_name, s.full_name AS sent_by_name
        FROM enquiry_offer_letters o
        LEFT JOIN users g ON g.id = o.generated_by
-       LEFT JOIN users s ON s.id = o.sent_by
-      WHERE o.enquiry_id = $1`,
-    [enquiryId],
-  );
+       LEFT JOIN users s ON s.id = o.sent_by`;
+
+/** The enquiry's letter of one type ('conditional' | 'unconditional'), or null while it is pending. */
+export async function findOfferLetter(enquiryId, type, db = pool) {
+  const { rows } = await db.query(`${SELECT_LETTER} WHERE o.enquiry_id = $1 AND o.letter_type = $2`, [enquiryId, type]);
   return rows[0] || null;
+}
+
+/** All the enquiry's letters (none, one or both types), conditional first. */
+export async function findOfferLetters(enquiryId, db = pool) {
+  const { rows } = await db.query(`${SELECT_LETTER} WHERE o.enquiry_id = $1 ORDER BY o.letter_type`, [enquiryId]);
+  return rows;
 }
 
 /** Lock the enquiry row so two first generations of the same letter run one after the other. */
@@ -85,15 +90,18 @@ const values = (d) => [
   d.fullPaymentDiscount,
 ];
 
-/** First generation: a new letter with the next reference number (MIATA-<year of the letter>-<n>). */
-export async function insertOfferLetter(enquiryId, details, { letterDate, actorId }, db) {
+/**
+ * First generation of a letter type: a new letter with the next reference number (MIATA-<year of the letter>-<n>).
+ * Conditional and unconditional letters share the number sequence, so every letter has its own reference.
+ */
+export async function insertOfferLetter(enquiryId, type, details, { letterDate, actorId }, db) {
   const { rows } = await db.query(
     `INSERT INTO enquiry_offer_letters
-            (enquiry_id, reference_number, letter_date, generated_by, ${COLUMNS.join(', ')})
-     VALUES ($1, 'MIATA-' || extract(year FROM $2::date) || '-' || nextval('offer_letter_reference_seq'), $2, $3,
-             ${COLUMNS.map((_, i) => `$${i + 4}`).join(', ')})
+            (enquiry_id, letter_type, reference_number, letter_date, generated_by, ${COLUMNS.join(', ')})
+     VALUES ($1, $2, 'MIATA-' || extract(year FROM $3::date) || '-' || nextval('offer_letter_reference_seq'), $3, $4,
+             ${COLUMNS.map((_, i) => `$${i + 5}`).join(', ')})
      RETURNING *`,
-    [enquiryId, letterDate, actorId, ...values(details)],
+    [enquiryId, type, letterDate, actorId, ...values(details)],
   );
   return rows[0];
 }
@@ -115,14 +123,14 @@ export const isSending = (letter) =>
   letter?.email_status === 'sending' && Date.now() - new Date(letter.send_started_at).getTime() < STUCK_MINUTES * 60_000;
 
 /** Claim the letter for sending; null when another send is already in flight (double click, two admins). */
-export async function claimForSending(enquiryId, db = pool) {
+export async function claimForSending(enquiryId, type, db = pool) {
   const { rows } = await db.query(
     `UPDATE enquiry_offer_letters
         SET email_status = 'sending', email_error = NULL, send_started_at = now()
-      WHERE enquiry_id = $1
+      WHERE enquiry_id = $1 AND letter_type = $3
         AND (email_status IS DISTINCT FROM 'sending' OR send_started_at < now() - make_interval(mins => $2))
       RETURNING *`,
-    [enquiryId, STUCK_MINUTES],
+    [enquiryId, STUCK_MINUTES, type],
   );
   return rows[0] || null;
 }

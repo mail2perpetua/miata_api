@@ -200,7 +200,7 @@ export async function courseModuleSchedule(courseId, db = pool) {
 export async function courseSessions(courseId, { studentId = null } = {}, db = pool) {
   const { rows } = await db.query(
     `SELECT l.id, l.title, l.week_number, l.duration_minutes, l.module_id, m.title AS module_title, ${MODULE_NUMBER} AS module_number,
-            l.course_lecturer_id, cl.lecturer_name
+            l.course_lecturer_id, cl.lecturer_name, l.meeting_url, l.meeting_platform, l.recording_url
        FROM lessons l JOIN modules m ON m.id = l.module_id
        LEFT JOIN course_lecturers cl ON cl.id = l.course_lecturer_id
       WHERE m.course_id = $1 AND l.week_number IS NOT NULL

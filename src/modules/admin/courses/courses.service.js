@@ -115,7 +115,9 @@ export async function deleteCourse(id, actor) {
               (SELECT count(*) FROM course_enrolments WHERE course_id = c.id) AS enrolments,
               (SELECT count(*) FROM videos WHERE course_id = c.id) AS videos,
               (SELECT count(*) FROM assignments WHERE course_id = c.id) AS assignments,
-              (SELECT count(*) FROM practical_worksheets WHERE course_id = c.id) AS worksheets
+              (SELECT count(*) FROM practical_worksheets WHERE course_id = c.id) AS worksheets,
+              (SELECT count(*) FROM course_materials WHERE course_id = c.id) AS materials,
+              (SELECT count(*) FROM module_results r JOIN modules m ON m.id = r.module_id WHERE m.course_id = c.id) AS results
          FROM courses c WHERE c.id = $1 FOR UPDATE`,
       [id],
     );
@@ -126,6 +128,8 @@ export async function deleteCourse(id, actor) {
       [course.videos, 'video'],
       [course.assignments, 'assignment'],
       [course.worksheets, 'practical worksheet'],
+      [course.materials, 'course material'],
+      [course.results, 'recorded module result'],
     ]
       .filter(([n]) => Number(n))
       .map(([n, word]) => `${n} ${word}${Number(n) === 1 ? '' : 's'}`);
@@ -146,7 +150,7 @@ export async function deleteCourse(id, actor) {
 export async function addModule(courseId, data, actor) {
   return withTransaction(async (db) => {
     if (!(await repo.findCourse(courseId, db))) throw notFound('Course');
-    const mod = await curriculum.insertModule(courseId, data, db);
+    const mod = await curriculum.insertModule(courseId, data, db, actor.id);
     await logActivity(
       {
         actorId: actor.id,
@@ -180,11 +184,20 @@ export async function updateModule(moduleId, data, actor) {
   });
 }
 
-/** Lessons are deleted with the module; videos and assignments stay on the course (module cleared). */
+/**
+ * Lessons are deleted with the module; videos, assignments, worksheets and course material stay on the course (module
+ * cleared). Students' recorded results (grades) keep a module: it cannot be deleted while it has any.
+ */
 export async function deleteModule(moduleId, actor) {
   return withTransaction(async (db) => {
     const mod = await curriculum.findModule(moduleId, db);
     if (!mod) throw notFound('Module');
+    const { rows: results } = await db.query('SELECT count(*)::int AS n FROM module_results WHERE module_id = $1', [moduleId]);
+    if (results[0].n) {
+      throw conflict(
+        `"${mod.title}" has ${results[0].n} recorded student result${results[0].n === 1 ? '' : 's'}, which are part of student records. Rename the module instead of deleting it.`,
+      );
+    }
     await curriculum.deleteModule(moduleId, db);
     await logActivity(
       {
