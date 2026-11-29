@@ -49,7 +49,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `GET /notifications` | `limit?`, `unreadOnly?` | `meta.unread` gives the badge count. |
 | `PATCH /notifications/:id/read` | — | Own notifications only. |
 | `POST /notifications/read-all` | — | |
-| `GET /media/videos/:videoId/stream?token=` | — | Video streaming with HTTP Range support. The `token` is a 2-hour signed token bound to user + video (from the video detail endpoints). Access is re-checked on every request. |
+| `GET /media/videos/:videoId/stream?token=` | — | Video streaming with HTTP Range support. The `token` is a 2-hour signed token bound to user + video (from the video detail endpoints). It plays only with the httpOnly `miata_media` cookie (path `/api/media`) that the same endpoints set for the same user, so a copied URL fails in another browser (`401 MEDIA_SESSION_REQUIRED`) or with another user's cookie (`403`); logout clears the cookie. Opened as a page (`Sec-Fetch-Mode: navigate`: pasted into the address bar, or framed) it is `403`. Access is re-checked on every request. |
 
 ## Admin — `/api/admin` (role `admin`)
 
@@ -180,7 +180,7 @@ Rate limits (per IP): login 10 failed / 15 min · forgot-password 5 / 15 min · 
 | `GET /admin/videos/:videoId` · `PUT /admin/videos/:videoId` | Metadata. A course cannot change once students have watch progress. |
 | `PATCH /admin/videos/:videoId/publish` | `{ isPublished }`. Publishing notifies enrolled students. |
 | `DELETE /admin/videos/:videoId` | Deletes the file too |
-| `GET /admin/videos/:videoId/access` | `{ url, expiresAt }`, a signed stream URL for preview |
+| `GET /admin/videos/:videoId/access` | `{ url, expiresAt }`, a signed stream URL for preview (and its `miata_media` cookie) |
 
 Each video in the list and detail has `canManage` (always true for admins).
 
@@ -344,7 +344,7 @@ Each video in the list and detail has `canManage` (always true for admins).
 | `GET /student/timetable` | Weekly timetables of the student's active courses with sessions: only the sessions of modules available to them (batch restrictions apply); lecturers as for professors. `[]` when none. |
 | `GET /student/classes` | `courseId?, moduleId?`. Every class of the student, dated, in calendar order: the weekly sessions of their courses (modules available to them) and the online classes they are in the audience of (past and cancelled included; an online class belongs to no module, so a `moduleId` leaves them out). Returns `today` and `timeZone` (APP_TIMEZONE), `courses[] { id, code, title, modules[] { id, title, number } }` (the filters, always complete) and `classes[] { key, id, kind (session \| online), mode (offline \| online), status (upcoming \| completed \| cancelled), topic, details, courseId, courseCode, courseTitle, moduleId, moduleTitle, moduleNumber, weekNumber, date, windowStart, windowEnd, startsAt, endsAt, durationMinutes, deliveryDay, startTime, endTime, lecturerId, lecturerName, professor, platform, meetingUrl, recordingUrl, cancelReason, batchName }`. A weekly session with a class link is `mode: online`, with its `platform` and `meetingUrl`; `recordingUrl` is its recording, when set (see *Session class links*). A session's week runs seven days from the course's start date + 7 × (week − 1) (`windowStart`–`windowEnd`); a lecturer teaching on a named day gives it a `date`, and their start / end time (APP_TIMEZONE) its `startsAt` / `endsAt`; on a weekday or an agreed day `date` is null. A class is completed once over (by its end, else its date, else its week); sessions are never cancelled. An online class's course is set when its batch takes exactly one of the student's courses; its link is withheld once cancelled. |
 | `GET /student/videos` | `courseId, moduleId, status (watched\|unwatched)`. Published videos only. |
-| `GET /student/videos/:videoId` | Video, own progress, signed `stream.url`, previous/next |
+| `GET /student/videos/:videoId` | Video, own progress, signed `stream.url` (and its `miata_media` cookie), previous/next |
 | `POST /student/videos/:videoId/progress` | `{ position }` heartbeat (every ~10 s while playing). Returns `watchedSeconds, videoCompleted, courseCompleted, sessionEnded, passwordResetRequired`. |
 | `GET /student/assignments` | `courseId, status (pending\|submitted\|in_review\|rework\|completed)`. Work assigned to the student (course-wide, their batch's, or selected for them) plus anything they already submitted to; `batchName`, `forSelectedStudents`. Other batches' work is `404`. |
 | `GET /student/assignments/:assignmentId` | Brief, attempts, reviews, comments, `canSubmit` + `reason` |

@@ -1,5 +1,6 @@
 import { created, send } from '../../utils/http.js';
 import { sendStoredFile } from '../../services/storage.service.js';
+import { setMediaCookie } from '../auth/auth.cookies.js';
 import { studentTimetables } from '../admin/courses/timetable.service.js';
 import { classSchedule } from './schedule.service.js';
 import * as service from './student.service.js';
@@ -25,7 +26,9 @@ export async function videos(req, res) {
 }
 
 export async function video(req, res) {
-  send(res, await service.video(req.user, req.valid.params.videoId));
+  const data = await service.video(req.user, req.valid.params.videoId);
+  setMediaCookie(res, req.user); // the signed stream URL in `data` plays only with this cookie
+  send(res, data);
 }
 
 export async function videoProgress(req, res) {

@@ -1,7 +1,7 @@
 import { clientIp, send, created } from '../../utils/http.js';
 import { getUserWithProfile } from '../users/user.repository.js';
 import { isPersistentRefreshToken } from '../../services/token.service.js';
-import { clearRefreshCookie, readRefreshCookie, setRefreshCookie } from './auth.cookies.js';
+import { clearMediaCookie, clearRefreshCookie, readRefreshCookie, setRefreshCookie } from './auth.cookies.js';
 import * as authService from './auth.service.js';
 
 const meta = (req) => ({ ip: clientIp(req), userAgent: req.get('user-agent') || null });
@@ -45,6 +45,7 @@ export async function refresh(req, res) {
 export async function logout(req, res) {
   await authService.logout(readRefreshCookie(req));
   clearRefreshCookie(res);
+  clearMediaCookie(res); // video URLs issued in this browser stop playing
   send(res, { loggedOut: true });
 }
 

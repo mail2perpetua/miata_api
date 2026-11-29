@@ -86,6 +86,11 @@ Book as PDFs. Before issuing them, name MIATA's authorised signatories in `src/m
 `assets/documents/` and give its file name as `signature`. Until then the documents show an "Authorised Signatory" line
 for a wet-ink signature. Course material uploads are limited by `MAX_MATERIAL_SIZE_MB` in `.env` (default 100).
 
+## Going live
+
+For the production web server (nginx or Apache), upload folder and the protection of videos, files and images, see
+[docs/deployment.md](docs/deployment.md).
+
 ## Problems?
 
 | Problem | Fix |

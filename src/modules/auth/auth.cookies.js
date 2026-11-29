@@ -1,4 +1,5 @@
 import { env } from '../../config/env.js';
+import { MEDIA_TOKEN_TTL_SECONDS, signMediaSessionToken } from '../../services/token.service.js';
 import { badRequest } from '../../utils/AppError.js';
 
 export const REFRESH_COOKIE = 'miata_rt';
@@ -21,6 +22,25 @@ export function clearRefreshCookie(res) {
 }
 
 export const readRefreshCookie = (req) => req.cookies?.[REFRESH_COOKIE] || null;
+
+// Set whenever a signed video URL is issued and sent only to /api/media: the stream refuses a URL that arrives without
+// the cookie of the same user, so a copied URL does not play in another browser or for anyone else.
+export const MEDIA_COOKIE = 'miata_media';
+const MEDIA_BASE = { httpOnly: true, sameSite: env.auth.cookieSameSite, path: '/api/media' };
+
+export function setMediaCookie(res, user) {
+  res.cookie(MEDIA_COOKIE, signMediaSessionToken(user), {
+    ...MEDIA_BASE,
+    secure: env.auth.cookieSecure,
+    maxAge: MEDIA_TOKEN_TTL_SECONDS * 1000,
+  });
+}
+
+export function clearMediaCookie(res) {
+  res.clearCookie(MEDIA_COOKIE, { ...MEDIA_BASE, secure: env.auth.cookieSecure });
+}
+
+export const readMediaCookie = (req) => req.cookies?.[MEDIA_COOKIE] || null;
 
 /**
  * Cookie-authenticated endpoints must be called by our own scripts: a custom header cannot be sent

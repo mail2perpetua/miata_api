@@ -4,6 +4,9 @@ import { api, closeDatabase, createCourse, createModule, enrol, mp4Bytes, resetD
 
 let admin, student, outsider, course, video, draft;
 
+/** The `miata_media` cookie (name=value) a video detail or preview response set, as a browser would send it back. */
+const mediaCookie = (res) => res.headers['set-cookie'].find((c) => c.startsWith('miata_media=')).split(';')[0];
+
 before(async () => {
   await resetDatabase();
   admin = await userWithToken('admin');
@@ -75,10 +78,42 @@ describe('video access', () => {
     const detail = await api().get(`/api/student/videos/${video.id}`).set(student.auth);
     assert.equal(detail.status, 200);
     const { url } = detail.body.data.stream;
-    const res = await api().get(url).set('Range', 'bytes=0-99');
+    const res = await api().get(url).set('Cookie', mediaCookie(detail)).set('Range', 'bytes=0-99');
     assert.equal(res.status, 206);
     assert.equal(res.headers['content-type'], 'video/mp4');
     assert.equal(res.headers['content-length'], '100');
+    assert.equal(res.headers['cross-origin-resource-policy'], 'same-site');
+  });
+
+  it('plays a signed URL only in the browser it was issued to, and never as a page of its own', async () => {
+    const detail = await api().get(`/api/student/videos/${video.id}`).set(student.auth);
+    const { url } = detail.body.data.stream;
+    const setCookie = detail.headers['set-cookie'].find((c) => c.startsWith('miata_media='));
+    assert.match(setCookie, /HttpOnly/i);
+    assert.match(setCookie, /Path=\/api\/media/);
+
+    // Copied into another browser (no cookie), or played with someone else's media cookie.
+    const copied = await api().get(url);
+    assert.equal(copied.status, 401);
+    assert.equal(copied.body.error.code, 'MEDIA_SESSION_REQUIRED');
+    const preview = await api().get(`/api/admin/videos/${video.id}/access`).set(admin.auth);
+    assert.equal((await api().get(url).set('Cookie', mediaCookie(preview))).status, 403);
+
+    // Pasted into the address bar of the same browser.
+    const opened = await api().get(url).set('Cookie', mediaCookie(detail)).set('Sec-Fetch-Mode', 'navigate');
+    assert.equal(opened.status, 403);
+    // The page's own <video> request.
+    assert.equal((await api().get(url).set('Cookie', mediaCookie(detail)).set('Sec-Fetch-Mode', 'no-cors')).status, 200);
+
+    // The admin's preview URL plays with the admin's cookie.
+    assert.equal((await api().get(preview.body.data.url).set('Cookie', mediaCookie(preview))).status, 200);
+  });
+
+  it('clears the media cookie on logout', async () => {
+    const res = await api().post('/api/auth/logout').set('X-Requested-With', 'XMLHttpRequest');
+    const cleared = res.headers['set-cookie'].find((c) => c.startsWith('miata_media='));
+    assert.match(cleared, /Path=\/api\/media/);
+    assert.match(cleared, /Expires=Thu, 01 Jan 1970/);
   });
 
   it('rejects missing, forged or mismatched media tokens', async () => {
@@ -92,7 +127,7 @@ describe('video access', () => {
   it('stops streaming when the video is unpublished', async () => {
     const detail = await api().get(`/api/student/videos/${video.id}`).set(student.auth);
     await api().patch(`/api/admin/videos/${video.id}/publish`).set(admin.auth).send({ isPublished: false }).expect(200);
-    assert.equal((await api().get(detail.body.data.stream.url)).status, 404);
+    assert.equal((await api().get(detail.body.data.stream.url).set('Cookie', mediaCookie(detail))).status, 404);
     await api().patch(`/api/admin/videos/${video.id}/publish`).set(admin.auth).send({ isPublished: true }).expect(200);
   });
 });

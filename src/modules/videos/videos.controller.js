@@ -1,4 +1,5 @@
 import { created, send, sendPage } from '../../utils/http.js';
+import { setMediaCookie } from '../auth/auth.cookies.js';
 import * as service from './videos.service.js';
 
 // Professors and admins; the service applies the professor's scope.
@@ -29,5 +30,7 @@ export async function remove(req, res) {
 }
 
 export async function access(req, res) {
-  send(res, await service.previewUrl(req.valid.params.videoId, req.user));
+  const data = await service.previewUrl(req.valid.params.videoId, req.user);
+  setMediaCookie(res, req.user); // the signed stream URL in `data` plays only with this cookie
+  send(res, data);
 }

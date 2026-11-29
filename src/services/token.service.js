@@ -34,6 +34,20 @@ export const signMediaToken = (user, videoId) =>
 
 export const verifyMediaToken = (token) => jwt.verify(token, env.auth.jwtSecret, { ...VERIFY, audience: MEDIA_AUDIENCE });
 
+// ─── Media session (httpOnly cookie naming the user a browser's signed video URLs were issued to) ─
+
+const MEDIA_SESSION_AUDIENCE = 'miata-media-session';
+
+export const signMediaSessionToken = (user) =>
+  jwt.sign({}, env.auth.jwtSecret, {
+    subject: String(user.id),
+    expiresIn: MEDIA_TOKEN_TTL_SECONDS,
+    issuer: ISSUER,
+    audience: MEDIA_SESSION_AUDIENCE,
+  });
+
+export const verifyMediaSessionToken = (token) => jwt.verify(token, env.auth.jwtSecret, { ...VERIFY, audience: MEDIA_SESSION_AUDIENCE });
+
 // ─── Refresh tokens (opaque, rotated on every use, stored hashed) ───────
 
 const REUSE_GRACE_MS = 30_000;
