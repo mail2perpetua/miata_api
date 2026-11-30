@@ -1,5 +1,8 @@
+import fs from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { pool } from '../src/config/db.js';
+import { resolveStoragePath } from '../src/services/storage.service.js';
 import { api, closeDatabase, createCourse, createModule, enrol, mp4Bytes, resetDatabase, uploadVideo, userWithToken } from './helpers.js';
 
 let admin, student, outsider, course, video, draft;
@@ -129,5 +132,15 @@ describe('video access', () => {
     await api().patch(`/api/admin/videos/${video.id}/publish`).set(admin.auth).send({ isPublished: false }).expect(200);
     assert.equal((await api().get(detail.body.data.stream.url).set('Cookie', mediaCookie(detail))).status, 404);
     await api().patch(`/api/admin/videos/${video.id}/publish`).set(admin.auth).send({ isPublished: true }).expect(200);
+  });
+
+  it('reports a video whose file is missing from the upload folder as FILE_MISSING, not a server error', async () => {
+    const lost = await uploadVideo(admin.auth, { courseId: course.id, title: 'Lost file' });
+    const { rows } = await pool.query('SELECT f.storage_key FROM videos v JOIN files f ON f.id = v.file_id WHERE v.id = $1', [lost.id]);
+    await fs.rm(resolveStoragePath(rows[0].storage_key));
+    const preview = await api().get(`/api/admin/videos/${lost.id}/access`).set(admin.auth);
+    const res = await api().get(preview.body.data.url).set('Cookie', mediaCookie(preview));
+    assert.equal(res.status, 404);
+    assert.equal(res.body.error.code, 'FILE_MISSING');
   });
 });

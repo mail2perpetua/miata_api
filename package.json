@@ -16,6 +16,7 @@
     "db:seed": "node scripts/seed.js",
     "db:script": "node scripts/db-script.js",
     "db:compare": "node scripts/compare-databases.js",
+    "check:uploads": "node scripts/check-uploads.js",
     "create-admin": "node scripts/create-admin.js",
     "test": "node scripts/run-tests.js",
     "lint": "eslint .",

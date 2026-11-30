@@ -110,6 +110,46 @@ server {
 
 Enable it with `ln -s /etc/nginx/sites-available/miata /etc/nginx/sites-enabled/`, then `nginx -t && systemctl reload nginx`.
 
+### Live server (miataedu.org): site and API on separate subdomains
+
+The live server runs the site on `www.miataedu.org` (`FRONTEND_URL`) and the API on `api.miataedu.org` (`VITE_API_URL`),
+each in its own nginx `server` block. Checked from outside on 30 Nov 2026, it needs these changes:
+
+1. **`api.miataedu.org` server block: allow large uploads.** It still has nginx's default 1 MB request limit, so every
+   video (and any material or document over 1 MB) is refused with `413 Request Entity Too Large` before it reaches the
+   API. Add inside that `server { … }`:
+
+   ```nginx
+   client_max_body_size 1100m;      # MAX_VIDEO_SIZE_MB (1024) plus the form
+   proxy_request_buffering off;     # pass large uploads straight to the API
+   proxy_read_timeout 600s;
+   proxy_send_timeout 600s;
+
+   location ^~ /api/media/ {        # lecture video streams: passed straight through
+       proxy_pass http://127.0.0.1:5000;        # the same address as the block's other proxy_pass
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_buffering off;
+       proxy_read_timeout 3600s;
+   }
+   ```
+
+2. **`www.miataedu.org` server block: security headers and direct-media rule.** Add the five `add_header` lines, the
+   hidden-file / source-map `location`s and the website-media `location` from the configuration above. None are there
+   yet.
+3. **`app.miataedu.org`** serves the same site, but the API only accepts `www.miataedu.org` (CORS), so signing in there
+   fails. Redirect it: `server { listen 443 ssl; server_name app.miataedu.org; … return 301 https://www.miataedu.org$request_uri; }`.
+4. **`miataedu.org` (no www)** has no certificate. Browsers show a security warning, and over HTTPS the API answers.
+   Add it to the certificate (`certbot --nginx -d miataedu.org -d www.miataedu.org`) and redirect it to
+   `https://www.miataedu.org`.
+5. **Uploaded files.** If the database was copied to the server (SQL script or dump) instead of filled through the
+   portal, copy the uploads folder too: git never carries it. On the server, `npm run check:uploads` in miata-api lists
+   every file the database expects that is missing (those videos will not play: `404 FILE_MISSING`).
+
+Then `sudo nginx -t && sudo systemctl reload nginx`, and restart the API.
+
 ## Apache (if the server runs Apache instead)
 
 In the site's `<VirtualHost *:443>` (needs `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_rewrite`):

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { env } from '../config/env.js';
 import { pool } from '../config/db.js';
 import { logger } from '../utils/logger.js';
+import { AppError } from '../utils/AppError.js';
 
 /**
  * Local-disk file storage. Only metadata is stored in PostgreSQL (`files` table).
@@ -53,7 +54,11 @@ export async function discardUnpersistedUpload(file) {
   if (file?.path && !file.persisted) await fs.unlink(file.path).catch(() => {});
 }
 
-/** Send a stored file. Documents download as attachments; videos stream inline with Range support. */
+/**
+ * Send a stored file. Documents download as attachments; videos stream inline with Range support.
+ * A file whose bytes are not in UPLOAD_DIR (e.g. a database copied to a server without its uploads folder; check with
+ * `npm run check:uploads`) is a 404 FILE_MISSING, logged with its storage key.
+ */
 export function sendStoredFile(res, fileRow, { inline = false } = {}) {
   const disposition = inline ? 'inline' : 'attachment';
   const encoded = encodeURIComponent(fileRow.original_name);
@@ -62,8 +67,17 @@ export function sendStoredFile(res, fileRow, { inline = false } = {}) {
   res.setHeader('Cache-Control', 'private, no-store');
   return new Promise((resolve, reject) => {
     res.sendFile(resolveStoragePath(fileRow.storage_key), { dotfiles: 'deny', acceptRanges: true }, (err) => {
-      if (err && !res.headersSent) reject(err);
-      else resolve();
+      if (!err || res.headersSent) return resolve();
+      // The JSON error response must not go out labelled as the file (res.json keeps a Content-Type already set).
+      res.removeHeader('Content-Type');
+      res.removeHeader('Content-Disposition');
+      if (err.code === 'ENOENT') {
+        logger.warn('Stored file is missing from UPLOAD_DIR', { storageKey: fileRow.storage_key, uploadDir: env.uploads.dir });
+        return reject(
+          new AppError(404, 'FILE_MISSING', 'This file is missing on the server. Please ask an administrator to upload it again.'),
+        );
+      }
+      reject(err);
     });
   });
 }
