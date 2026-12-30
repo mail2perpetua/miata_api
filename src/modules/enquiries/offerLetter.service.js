@@ -236,10 +236,6 @@ export async function saveOfferLetter(enquiryId, type, details, actor) {
       ? await repo.updateOfferLetter(existing.id, printed, options, db)
       : await repo.insertOfferLetter(enquiryId, type, printed, options, db);
     const ref = row.reference_number;
-    if (!existing) await enquiries.insertNote(enquiryId, actor.id, `${name} ${ref} generated`, db);
-    else if (existing.status === 'sent') {
-      await enquiries.insertNote(enquiryId, actor.id, `${name} ${ref} updated after it was sent — send it again`, db);
-    }
     await logActivity(
       {
         actorId: actor.id,
@@ -302,7 +298,6 @@ export async function sendOfferLetter(enquiryId, type, actor) {
       });
       await withTransaction(async (db) => {
         await repo.markSent(claimed.id, { to: enquiry.email, actorId: actor.id, pdfKey: key }, db);
-        await enquiries.insertNote(enquiryId, actor.id, `${name} ${letter.referenceNumber} e-mailed to ${enquiry.email}`, db);
         await logActivity(
           {
             actorId: actor.id,

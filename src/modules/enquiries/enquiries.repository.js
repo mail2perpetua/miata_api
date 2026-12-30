@@ -45,7 +45,7 @@ export async function listEnquiries({ page, pageSize, search, sort, order, statu
     pool,
     `SELECT e.id, e.name, e.email, e.phone, e.subject, e.course_interest, e.source, e.status, e.follow_up_on,
             e.email_status, e.created_at, e.updated_at, left(e.message, 160) AS message_preview,
-            (SELECT count(*) FROM enquiry_notes n WHERE n.enquiry_id = e.id) AS note_count,
+            (SELECT count(*) FROM enquiry_notes n WHERE n.enquiry_id = e.id AND NOT n.is_system) AS note_count,
             json_build_object('conditional', COALESCE(oc.status, 'pending'),
                               'unconditional', COALESCE(ou.status, 'pending')) AS offer_statuses,
             count(*) OVER () AS total_count
@@ -78,10 +78,22 @@ export async function enquiryNotes(id) {
   const { rows } = await pool.query(
     `SELECT n.id, n.note, n.created_at, u.full_name AS author_name
        FROM enquiry_notes n LEFT JOIN users u ON u.id = n.author_id
-      WHERE n.enquiry_id = $1 ORDER BY n.created_at DESC`,
+      WHERE n.enquiry_id = $1 AND NOT n.is_system ORDER BY n.created_at DESC`,
     [id],
   );
   return rows;
+}
+
+/** The student added from this enquiry, else a student account with the enquirer's e-mail; null when there is neither. */
+export async function findEnquiryStudent(enquiry) {
+  const { rows } = await pool.query(
+    `SELECT u.id, u.full_name, sp.student_code
+       FROM users u LEFT JOIN student_profiles sp ON sp.user_id = u.id
+      WHERE u.role = 'student' AND (u.id = $1 OR lower(u.email) = lower($2))
+      ORDER BY (u.id = $1) IS TRUE DESC LIMIT 1`,
+    [enquiry.student_id, enquiry.email],
+  );
+  return rows[0] || null;
 }
 
 export async function updateEnquiry(id, { status, followUpOn }, db) {

@@ -158,7 +158,7 @@ describe('conditional offer letters', () => {
     assert.equal(res.status, 409);
   });
 
-  it('generates the letter with a reference number, a timeline note and a PDF preview', async () => {
+  it('generates the letter with a reference number and a PDF preview', async () => {
     const res = await api().put(base(enquiryId)).set(admin.auth).send(details());
     assert.equal(res.status, 200);
     const letter = res.body.data.offerLetter;
@@ -173,7 +173,7 @@ describe('conditional offer letters', () => {
     assert.equal(enquiry.body.data.offerLetters.conditional.status, 'generated');
     assert.equal(enquiry.body.data.offerLetters.conditional.letterType, 'conditional');
     assert.equal(enquiry.body.data.offerLetters.unconditional, null);
-    assert.match(enquiry.body.data.notes[0].note, /Conditional offer letter MIATA-\d{4}-1001 generated/);
+    assert.deepEqual(enquiry.body.data.notes, []);
 
     const pdf = await api()
       .get(`${base(enquiryId)}/pdf`)
@@ -235,7 +235,7 @@ describe('conditional offer letters', () => {
     assert.ok(fs.existsSync(`${env.uploads.dir}/${rows[0].sent_pdf_key}`));
 
     const enquiry = await api().get(`/api/admin/enquiries/${enquiryId}`).set(admin.auth);
-    assert.match(enquiry.body.data.notes[0].note, new RegExp(`e-mailed to ${EMAIL.replace('.', '\\.')}`));
+    assert.deepEqual(enquiry.body.data.notes, []);
     const filtered = await api().get('/api/admin/enquiries?offerStatus=sent').set(admin.auth);
     assert.deepEqual(
       filtered.body.data.map((e) => e.id),
@@ -390,7 +390,7 @@ describe('unconditional offer letters', () => {
     assert.match(conditional.referenceNumber, /-1001$/);
     assert.equal(conditional.depositAmount, 10000);
     assert.equal(letter.status, 'generated');
-    assert.match(enquiry.body.data.notes[0].note, /^Unconditional offer letter MIATA-\d{4}-1004 generated$/);
+    assert.deepEqual(enquiry.body.data.notes, []);
   });
 
   it('prints only the letter: no payment terms and no Annexure', async () => {

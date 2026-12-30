@@ -47,7 +47,7 @@ describe('website enquiry form', () => {
 });
 
 describe('admin enquiry management', () => {
-  it('lists, filters and moves enquiries through statuses with a follow-up timeline', async () => {
+  it('lists, filters and moves enquiries through statuses; only typed notes are listed', async () => {
     const created = await api()
       .post('/api/enquiries')
       .send({ ...valid, name: 'Daniel B' });
@@ -60,13 +60,34 @@ describe('admin enquiry management', () => {
     assert.equal(updated.status, 200);
     assert.equal(updated.body.data.status, 'follow_up');
     assert.equal(updated.body.data.followUpOn, '2030-01-15');
-    assert.match(updated.body.data.notes[0].note, /New to Follow-up/);
+    assert.deepEqual(updated.body.data.notes, []);
 
     const noted = await api().post(`/api/admin/enquiries/${id}/notes`).set(admin.auth).send({ note: 'Called, will visit campus' });
-    assert.equal(noted.body.data.notes.length, 2);
+    assert.equal(noted.body.data.notes.length, 1);
 
     const counts = await api().get('/api/admin/enquiries/counts').set(admin.auth);
     assert.equal(counts.body.data.follow_up ?? counts.body.data.followUp, 1);
+  });
+
+  it('adds a student from a converted enquiry only once', async () => {
+    const enquirer = { ...valid, name: 'Meera K', email: 'meera@example.com' };
+    const { id } = (await api().post('/api/enquiries').send(enquirer)).body.data;
+    const add = (email) =>
+      api()
+        .post('/api/admin/students')
+        .set(admin.auth)
+        .send({ fullName: 'Meera K', email, temporaryPassword: 'Temp#Pass123', enquiryId: id });
+
+    assert.equal((await add(enquirer.email)).status, 409, 'not converted yet');
+    await api().patch(`/api/admin/enquiries/${id}`).set(admin.auth).send({ status: 'converted' });
+    const created = await add(enquirer.email);
+    assert.equal(created.status, 201);
+    assert.equal((await add('second@example.com')).status, 409);
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM users WHERE email = 'second@example.com'");
+    assert.equal(rows[0].n, 0, 'the second account is rolled back');
+
+    const detail = await api().get(`/api/admin/enquiries/${id}`).set(admin.auth);
+    assert.equal(detail.body.data.student.id, created.body.data.id);
   });
 
   it('rejects invalid statuses', async () => {

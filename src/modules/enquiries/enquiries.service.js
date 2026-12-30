@@ -76,15 +76,15 @@ export const enquiryStatusCounts = () => repo.statusCounts();
 export async function getEnquiry(id) {
   const enquiry = await repo.findEnquiry(id);
   if (!enquiry) throw notFound('Enquiry');
-  const [notes, letters] = await Promise.all([repo.enquiryNotes(id), findOfferLetters(id)]);
+  const [notes, letters, student] = await Promise.all([repo.enquiryNotes(id), findOfferLetters(id), repo.findEnquiryStudent(enquiry)]);
   // { conditional, unconditional }: each the stored letter, or null while it is pending.
   const offerLetters = Object.fromEntries(
     OFFER_TYPES.map((type) => [type, presentOfferLetter(letters.find((l) => l.letter_type === type) ?? null)]),
   );
-  return { ...enquiry, notes, offerLetters };
+  return { ...enquiry, notes, offerLetters, student };
 }
 
-/** Status changes are recorded as notes too, giving each enquiry a follow-up timeline. */
+/** Status changes are recorded in the activity log. */
 export async function updateEnquiry(id, changes, actor) {
   await withTransaction(async (db) => {
     const existing = await repo.findEnquiry(id, db);
@@ -92,7 +92,6 @@ export async function updateEnquiry(id, changes, actor) {
     const updated = await repo.updateEnquiry(id, changes, db);
     if (changes.status && changes.status !== existing.status) {
       const text = `Status changed from ${STATUS_LABEL[existing.status]} to ${STATUS_LABEL[changes.status]}`;
-      await repo.insertNote(id, actor.id, text, db);
       await logActivity(
         {
           actorId: actor.id,

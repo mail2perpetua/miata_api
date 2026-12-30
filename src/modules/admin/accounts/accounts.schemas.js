@@ -34,6 +34,8 @@ export const createSchemas = {
     agentId: optionalId,
     // Optional batch: the student joins it and is enrolled in its courses.
     batchId: optionalId,
+    // Set when the student is added from a converted enquiry.
+    enquiryId: optionalId,
   }),
   professor: z.object({ ...identity, ...optionalTemporaryPassword, ...professorProfile, courseIds: z.array(id).max(50).default([]) }),
   agent: z.object({ ...identity, ...optionalTemporaryPassword, ...agentProfile }),

@@ -1,5 +1,5 @@
 import { withTransaction } from '../../../config/db.js';
-import { AppError, notFound } from '../../../utils/AppError.js';
+import { AppError, conflict, notFound } from '../../../utils/AppError.js';
 import { calendarDate } from '../../../utils/dates.js';
 import { logActivity } from '../../../services/activity.service.js';
 import { notifyUsers } from '../../../services/notification.service.js';
@@ -80,8 +80,23 @@ async function findActiveAgent(agentId, db) {
 }
 
 export async function createStudent(data, actor) {
-  const student = await createManagedAccount('student', data, actor, (user, db) => setUpNewStudent(user, data, actor, db));
+  const student = await createManagedAccount('student', data, actor, async (user, db) => {
+    if (data.enquiryId) await linkEnquiry(data.enquiryId, user.id, db);
+    await setUpNewStudent(user, data, actor, db);
+  });
   return { ...(await getStudent(student.id)), welcomeEmail: student.welcomeEmail };
+}
+
+/**
+ * Record that this student was added from a converted enquiry. The row lock makes a second "Add student" for the same
+ * enquiry wait and then fail, which rolls its account back.
+ */
+async function linkEnquiry(enquiryId, studentId, db) {
+  const { rows } = await db.query('SELECT status, student_id FROM enquiries WHERE id = $1 FOR UPDATE', [enquiryId]);
+  if (!rows[0]) throw notFound('Enquiry');
+  if (rows[0].student_id) throw conflict('A student has already been added from this enquiry');
+  if (rows[0].status !== 'converted') throw conflict('Only a converted enquiry can be added as a student');
+  await db.query('UPDATE enquiries SET student_id = $2 WHERE id = $1', [enquiryId, studentId]);
 }
 
 /**
